@@ -39,7 +39,7 @@ Built with Spring Boot 4.0.5 and Spring Cloud Gateway (WebFlux), the system leve
 - **Authentication**
 - **Authorization**
 - **Upstream and Downstream API details logging**
-- **Circuit Breaking and Resilience Patternsry** (exponential retry + jitter)
+- **Circuit Breaking and Resilience Pattern** (exponential retry + jitter)
 - **Monitoring & Actuator**
 - **Error handling**
 
