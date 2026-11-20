@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="820" viewBox="0 0 680 410" role="img">
+<title>Incident detection and RCA pipeline</title>
+<desc>A detector loop creates an incident record. The record triggers an instant alert and an asynchronous RCA agent. Both reach the React dashboard.</desc>
+<style>
+text{font-family:Arial,Helvetica,sans-serif}
+.th{font-size:14px;font-weight:bold}
+.ts{font-size:12px}
+.pu rect{fill:#EEEDFE;stroke:#534AB7;stroke-width:.8}
+.pu .th{fill:#3C3489}.pu .ts{fill:#534AB7}
+.te rect{fill:#E1F5EE;stroke:#0F6E56;stroke-width:.8}
+.te .th{fill:#085041}.te .ts{fill:#0F6E56}
+.arr{stroke:#5F5E5A;stroke-width:1.5;fill:none}
+.lg{font-size:12px;fill:#5F5E5A}
+</style>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#5F5E5A" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="680" height="410" fill="#ffffff"/>
+<g class="pu"><rect x="230" y="30" width="220" height="56" rx="8"/><text class="th" x="340" y="53" text-anchor="middle">Detector loop</text><text class="ts" x="340" y="70" text-anchor="middle">Queries Prometheus every 15s</text></g>
+<g class="pu"><rect x="230" y="116" width="220" height="56" rx="8"/><text class="th" x="340" y="139" text-anchor="middle">Incident record</text><text class="ts" x="340" y="156" text-anchor="middle">Saved with timestamp</text></g>
+<line x1="340" y1="86" x2="340" y2="114" class="arr" marker-end="url(#arrow)"/>
+<g class="te"><rect x="90" y="206" width="220" height="56" rx="8"/><text class="th" x="200" y="229" text-anchor="middle">Instant alert</text><text class="ts" x="200" y="246" text-anchor="middle">SSE push, seconds</text></g>
+<g class="pu"><rect x="370" y="206" width="220" height="56" rx="8"/><text class="th" x="480" y="229" text-anchor="middle">RCA agent</text><text class="ts" x="480" y="246" text-anchor="middle">LLM + tools + RAG</text></g>
+<path d="M310 172 L310 189 L200 189 L200 204" class="arr" marker-end="url(#arrow)"/>
+<path d="M370 172 L370 189 L480 189 L480 204" class="arr" marker-end="url(#arrow)"/>
+<g class="te"><rect x="190" y="296" width="300" height="56" rx="8"/><text class="th" x="340" y="319" text-anchor="middle">React dashboard</text><text class="ts" x="340" y="336" text-anchor="middle">Toast now, report later</text></g>
+<path d="M200 262 L200 279 L310 279 L310 294" class="arr" marker-end="url(#arrow)"/>
+<path d="M480 262 L480 279 L370 279 L370 294" class="arr" marker-end="url(#arrow)"/>
+<text class="lg" x="40" y="388">Purple: backend step. Teal: what the user sees.</text>
+</svg>
