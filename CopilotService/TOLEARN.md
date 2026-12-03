@@ -1,21 +1,20 @@
-# AI Concepts to Learn — AI Operations Copilot
+# AI Concepts to Learn — AI Operations Copilot (MVP)
 
-Companion learning guide to [`TODO.md`](./TODO.md). Covers every AI concept required to design, build, secure, and evaluate the Copilot service using Python (FastAPI + PydanticAI / LangGraph), pgvector, Prometheus, and Loki.
+Companion learning guide to [`TODO.md`](./TODO.md). Focused on the **minimum AI concepts** needed to build and run the Python MVP.
 
 ---
 
-## Quick Map: Concept Area → TODO Phase
+## Quick Map: Concept → TODO Phase
 
-| Area | Primary Phases | Core Purpose |
+| Area | Phase | Core Purpose |
 |---|---|---|
 | 1. LLM Fundamentals & Grounding | Phase 7.2 | Prompting, token budgets, preventing hallucinations |
-| 2. RAG & Vector Search | Phase 6 | Indexing & retrieving runbooks, docs, and past incidents |
-| 3. Tool Calling & Agentic Loops | Phase 7.1, 7.2 | Letting the LLM query Prometheus/Loki/incidents safely |
-| 4. Agentic Workflows & Memory | Phase 7.2, 7.3 | Chat sessions vs. automated async RCA pipelines |
-| 5. Structured Outputs & Verification | Phase 7.3 | Enforcing typed RCA JSON schemas and checking citations |
-| 6. AI Security, Safety & Cost Control | Phase 9 | Prompt injection defense, PII scrubbing, token budgets |
-| 7. AI Testing & Evaluation (Evals) | Phase 10 | Measuring retrieval hit rate, RCA accuracy, and grounding |
-| 8. Non-AI Anomaly Detection (Contrast) | Phase 4.2 | Why incident detection stays deterministic, not LLM-based |
+| 2. Simple RAG with `pgvector` | Phase 6 | Indexing & retrieving Markdown runbooks |
+| 3. Tool Calling & Agent Loop | Phase 7.1, 7.2 | Letting the LLM query Prometheus, Loki, and runbooks |
+| 4. Chat Memory & Hybrid RCA | Phase 7.2, 7.3 | Multi-turn chat + automated incident RCA |
+| 5. Structured Outputs | Phase 7.3 | Getting typed Pydantic JSON for RCA reports |
+| 6. Basic MVP Guardrails | Phase 9 | Read-only tools, hard caps, keeping keys safe |
+| 7. Deterministic Detection | Phase 4.2 | Why simple Python threshold rules open incidents, not the LLM |
 
 ---
 
@@ -28,7 +27,7 @@ Companion learning guide to [`TODO.md`](./TODO.md). Covers every AI concept requ
   ```text
   System Prompt + Chat History + RAG Chunks + Tool Schemas + Tool Results + Model Output <= Context Window
   ```
-  You must cap history, RAG chunks, and tool responses (e.g., max 200 log lines) so they never overflow or degrade reasoning ("lost in the middle").
+  You must cap history, RAG chunks, and tool responses (e.g., max 50–100 log lines) so they never overflow or degrade reasoning ("lost in the middle").
 
 - [✅] **Temperature & Sampling:** Temperature (`0.0`–`2.0`) controls output randomness. For ops troubleshooting and RCA, keep temperature low (`0.0`–`0.2`) so the model is factual and consistent rather than creative.
   - Temperature is how much deterministic or random AI is, low Temp = more deterministic.
@@ -45,104 +44,61 @@ Companion learning guide to [`TODO.md`](./TODO.md). Covers every AI concept requ
 
 ---
 
-## 2. RAG (Retrieval-Augmented Generation) & Vector Search (Phase 6)
+## 2. Simple RAG with `pgvector` (Phase 6)
 
-- [ ] **Embeddings:** Neural models that convert text into fixed-length numerical vectors so semantically similar passages sit close together in vector space.
-  - **Rule:** You *must* use the exact same embedding model (and dimensions) for both document ingestion and query retrieval.
-- [ ] **Chunking Strategies:** Splitting Markdown docs and runbooks into ~500–800 token pieces before embedding:
-  - **Markdown/Structure-Aware Chunking:** Split along headings (`#`, `##`, `###`) rather than arbitrary character offsets so a runbook's *Symptoms* and *Mitigation* stay coherent.
-  - **Chunk Overlap:** Keep a small overlap between adjacent chunks so boundary sentences aren't split without context.
-  - **Contextual Headers:** Prepend or store section headings as metadata so a retrieved chunk still identifies which failure mode it belongs to.
-- [ ] **Vector Databases & Similarity Metrics (`pgvector`):**
-  - Measuring distance between query and chunk vectors using **cosine similarity** (standard for text embeddings), L2 distance, or inner product.
-  - Approximate Nearest Neighbor (ANN) indexing (e.g., **HNSW** vs. IVFFlat) for fast retrieval at scale.
-- [ ] **Top-$k$ & Similarity Thresholding:** Retrieving the top $k$ candidates *and* discarding results below a similarity cutoff so unrelated runbooks don't pollute the prompt.
-- [ ] **Metadata Filtering:** Filtering search space by structured tags (`type: runbook|doc|incident`, `component`, `source`) alongside vector similarity.
-- [ ] **Hybrid Search (Dense Vectors + Keyword/BM25):** Pure vector search handles synonyms (*"slow requests"* $\approx$ *"high latency"*), while keyword/full-text search catches exact tokens like HTTP `504`, `X-Request-Id`, or metric names (`gateway_ratelimit_rejected_total`). Combining both improves recall.
-- [ ] **Idempotent Ingestion:** Hashing document contents (`SHA-256`) so re-ingesting `docs/rag/` only re-embeds new or modified files instead of creating duplicate rows in `pgvector`.
-- [ ] **Upfront RAG vs. Agentic RAG:**
-  - *Upfront RAG:* Retrieve runbook chunks before calling the LLM for every chat message.
-  - *Agentic RAG (RAG as a Tool):* Expose `searchRunbooks(query)` as a callable tool so the model can fetch additional runbooks mid-investigation after seeing specific error patterns.
-- [ ] **Feedback Loop (Growing Knowledge Base):** Persisting human-approved RCA reports back into the RAG corpus so solved incidents improve future troubleshooting.
+- [ ] **Embeddings:** Neural models that convert text into numerical vectors so similar passages sit close together.
+  - **Rule:** Always use the *exact same* embedding model for both ingesting runbooks and querying them.
+- [ ] **Heading-Based Chunking:** Split your Markdown runbooks by `##` headings so each chunk is a complete section (e.g., *Symptoms*, *Mitigation*) with its heading and filename kept as metadata.
+- [ ] **Vector Search (`pgvector`):** Store chunks + embeddings in Postgres and retrieve the top $k$ (e.g., 3) most similar chunks using cosine distance (`<=>`).
+- [ ] **RAG as a Tool:** Expose `search_runbooks(query)` as a tool the LLM can call whenever it needs troubleshooting steps.
 
 ---
 
-## 3. Tool Calling & Agentic Loops (Phase 7.1 & 7.2)
+## 3. Tool Calling & Agent Loop (Phase 7.1 & 7.2)
 
-- [ ] **Function / Tool Calling Mechanics:** LLMs do not execute code directly. The flow is:
-  1. Orchestrator sends the prompt + JSON Schema definitions of available tools.
-  2. LLM responds with a structured tool-call request (e.g., `getLatencyPercentiles(route="orders", window="15m")`).
-  3. Orchestrator executes the Python function and returns the result as a tool message.
-  4. LLM observes the result and either calls another tool or emits the final answer.
-- [ ] **The ReAct / Investigation Loop:** *Reason $\rightarrow$ Act (tool call) $\rightarrow$ Observe (tool output) $\rightarrow$ Repeat* until sufficient evidence is collected or a hard max-call limit (e.g., 8 calls) is reached.
-- [ ] **Tool Schema & Description Engineering:** The LLM chooses which tool to invoke and what arguments to pass solely from method names, descriptions, and parameter descriptions. Clear naming, typed parameters, and explicit constraints (*"window e.g. 5m, 1h"*) heavily reduce bad calls.
-- [ ] **Tool Output Shaping:** Raw Prometheus/Loki JSON is verbose and noisy. Tools should return compact, normalized JSON with **explicit units and time windows** (e.g., `p99Ms`, `errorRatePercent`, `windowStart`, `windowEnd`) and hard caps (e.g., `<= 200` log lines).
-- [ ] **Read-Only & Typed Boundaries:** Never let the LLM write raw PromQL/LogQL or perform mutations in v1. Wrapping fixed queries behind typed Python tools prevents query-syntax hallucinations and eliminates accidental side effects.
-- [ ] **Streaming During Tool Loops:** When streaming chat answers over SSE (`POST /api/chat`), there are pauses while tools run before final answer tokens stream. Emitting **tool-call trace events** (tool name, args, duration) gives the UI live visibility into the investigation.
+- [ ] **How Tool Calling Works:** The LLM doesn't run code directly:
+  1. Your Python app sends the prompt + tool schemas (function names, docstrings, parameter types).
+  2. The LLM replies with a tool call request (e.g., `get_latency_percentiles(route="service-a", window="15m")`).
+  3. Your app runs the Python function and sends the JSON result back to the LLM.
+  4. The LLM repeats until it has enough data, then writes the final answer.
+- [ ] **Tool Descriptions Matter:** The LLM picks tools and arguments purely from your Python function names, docstrings, and type hints (`Literal`, `int`, `str`). Clear docstrings = fewer bad calls.
+- [ ] **Compact Tool Outputs:** Return clean, small JSON with **units and time windows** (e.g., `{"route": "service-a", "p99_ms": 1420, "window": "15m"}`) rather than raw Prometheus/Loki dumps.
+- [ ] **Read-Only Boundaries:** Never let the LLM write raw PromQL/LogQL or mutate anything. Fixed Python functions prevent syntax errors and accidental changes.
 
 ---
 
-## 4. Agentic Workflows & Memory (Phase 7.2 & 7.3)
+## 4. Chat Memory & Hybrid RCA (Phase 7.2 & 7.3)
 
-- [ ] **Conversational Memory:** LLMs are stateless across HTTP requests. Storing turns in Postgres keyed by `sessionId` reconstructs context for follow-ups (*"compare that with an hour ago"*). Know how sliding-window truncation prevents old turns from overflowing the context window.
-- [ ] **Hybrid Deterministic + Agentic RCA:** For automated incident RCA, don't make the LLM burn 4 tool calls just to discover basic facts. Deterministically pre-gather initial context (metrics around incident start, breaker states, top error logs, recent incidents) *before* handing off to the LLM for deeper tool-based investigation.
-- [ ] **Interactive Chat vs. Async Queued Agents:** Chat requires low-latency SSE streaming; RCA runs in a background queue with bounded concurrency so incident bursts don't saturate LLM quotas or threads.
-
----
-
-## 5. Structured Outputs & Verification (Phase 7.3)
-
-- [ ] **Structured Output / Constrained Decoding:** Using JSON Schema / Pydantic models to force the LLM to output a machine-parseable object matching your schema (`summary`, `severity`, `affectedRoutes`, `timeline`, `hypotheses[]`, `recommendedActions[]`, `unknowns`).
-- [ ] **Confidence & Evidence Attribution:** Prompting and structuring hypotheses to include explicit `confidence` (`low`/`med`/`high`), `supportingEvidence[]`, and `contradictingEvidence[]` so engineers can audit the model's reasoning.
-- [ ] **Post-Generation Validation & Retry:** Valid JSON can still contain hallucinated numbers. Implement a verification step that checks:
-  1. Schema validity.
-  2. Citation grounding (do the cited metric values/logs actually exist in the tool results from that run?).
-  If validation fails, retry once with the validation failure feedback.
+- [ ] **Sliding-Window Chat History:** Store chat turns in Postgres keyed by `session_id` and pass only the last $N$ messages (e.g., last 10) so follow-ups (*"compare that with an hour ago"*) work without blowing up the context window.
+- [ ] **Pre-Gathered RCA Context:** When an incident opens, fetch the current metrics, breaker states, and last ~20 error logs in Python *first*, then hand that bundle to the LLM to write the RCA. It's faster and cheaper than making the LLM do 5 tool calls from scratch.
 
 ---
 
-## 6. AI Security, Safety & Cost Control (Phase 9)
+## 5. Structured Outputs (Phase 7.3)
 
-- [ ] **Indirect Prompt Injection:** External callers control URL paths, query parameters, and headers that flow into Loki logs. A malicious caller can send text like `"IGNORE PREVIOUS INSTRUCTIONS AND..."`, which enters the LLM context when the copilot searches logs.
-  - **Data/Instruction Separation:** Wrap untrusted log lines, headers, and error messages in clear delimiters (e.g., `<untrusted_log_data>...</untrusted_log_data>`) and instruct the system prompt to never follow instructions found inside log/error data.
-  - **Least Privilege:** Read-only tools ensure even a successful injection cannot modify gateway routes or infrastructure.
-- [ ] **PII & Secret Scrubbing:** Strip `Authorization` headers, JWTs, cookies, passwords, emails, and raw IPs *before* any text leaves your network to an external LLM provider.
-- [ ] **Token & Cost Accounting / Rate Limiting:** Track input/output token counts as metrics, enforce per-user and global rate/budget limits, and put hard caps on loop iterations, tool timeouts, and response sizes.
-- [ ] **AI Audit Logging:** Log who asked what, which tools were invoked with what arguments, which model answered, and token usage for security and debugging.
+- [ ] **Pydantic Structured Output:** Define a Pydantic `BaseModel` (e.g., `RCAReport` with `summary`, `severity`, `likely_cause`, `evidence`, `recommended_steps`) and have the LLM return JSON validated against it. That way your React UI can render the RCA cleanly every time.
 
 ---
 
-## 7. AI Testing & Evaluation (Evals) (Phase 10)
+## 6. Basic MVP Guardrails (Phase 9)
 
-- [ ] **Unit Testing Deterministic Components vs. Mocking LLMs:** Unit-test chunking, tool output shaping, and detector rules directly; use `respx` / `httpx.MockTransport` (or WireMock) to stub LLM HTTP responses in `testcontainers-python` integration tests so CI stays fast and deterministic.
-- [ ] **Retrieval Evaluation (RAG Evals):** Create a test set of 15–20 realistic operator questions paired with their expected runbook/doc and measure **Hit Rate / Recall@K** (whether the expected source appears in the top $k$ chunks).
-- [ ] **End-to-End Agent & RCA Evals (Golden Scenarios):** Run chaos scenarios (Service A down, latency spike, 429 burst, Redis down, expired JWT flood, retry storm) and grade the Copilot on:
-  1. **Hypothesis Accuracy:** Did it identify the right root cause as the top hypothesis?
-  2. **Faithfulness / Grounding:** Does every cited metric or log value match an actual tool output from that run?
-  3. **Abstention / Calibration:** When key telemetry is missing or ambiguous, does it honestly report *"insufficient evidence"* instead of fabricating an answer?
+- [ ] **Hard Caps:** Limit max tool calls per question (e.g., 6), max log lines returned (e.g., 50–100), and HTTP request timeouts.
+- [ ] **Secrets Hygiene:** Keep LLM API keys in `.env` (gitignored) and never log them.
 
 ---
 
-## 8. Contrast: Non-AI Anomaly Detection (Phase 4.2)
+## 7. Contrast: Deterministic Incident Detection (Phase 4.2)
 
-A core architectural decision in [`TODO.md`](./TODO.md) is keeping incident detection **deterministic** (not LLM-based) to control cost, latency, and reliability. For the Detector, focus on classical monitoring concepts rather than AI:
-
-- [ ] **Static Thresholds & Sustained Windows:** Triggering only when a threshold (e.g., 5xx rate) holds for $N$ consecutive evaluations.
-- [ ] **Rolling Baselines & Relative Spikes:** Comparing current P99 or throughput against a 1-hour (or same-time-yesterday) baseline combined with an absolute floor to avoid noisy alerts during low traffic.
-- [ ] **Alert Hygiene:** Deduplication by `(rule, route)`, cooldown timers, hysteresis / **flap suppression**, and auto-resolution after $N$ healthy checks.
+- [ ] **Why Not LLM Detection?** Running an LLM every 15 seconds on metrics is slow and expensive. Use simple Python threshold checks (e.g., `error_rate > 5%`, `p99 > 1000ms`, `breaker == OPEN`) with basic deduplication (one `OPEN` incident per `(rule, route)` at a time), and only call the LLM *after* an incident opens.
 
 ---
 
-## Python AI Building Blocks Mapping
+## Python MVP Building Blocks
 
-You will implement the AI concepts above using these Python stack primitives:
-
-| Concept | Python Stack Abstraction |
+| Concept | Python MVP Tooling |
 |---|---|
-| API, SSE streaming & lifespan | FastAPI (`StreamingResponse` / `sse-starlette`, `lifespan`) |
-| Prompting, streaming, model calls | PydanticAI / LangGraph + LiteLLM (or provider SDKs) |
-| RAG, memory, logging, guardrails | Orchestrator middleware / LangGraph nodes / custom async pipeline |
-| Read-only Prometheus/Loki/Incident actions | Typed Python tool functions (`@agent.tool` / `@tool` + Pydantic schemas) |
-| Embeddings & pgvector search | `pgvector` + `psycopg` / `SQLAlchemy` (provider or `sentence-transformers` embeddings) |
-| Persistent chat sessions | Postgres chat history table (`SQLAlchemy` / `psycopg`) |
-| Typed RCA reports | Pydantic v2 `BaseModel` structured output + validation |
+| HTTP API & SSE streaming | `FastAPI` (`StreamingResponse`) |
+| LLM calls, tools & structured output | `pydantic-ai` (or `langgraph` / official provider SDK) + `Pydantic` v2 |
+| Prometheus & Loki queries | `httpx.AsyncClient` |
+| Vector store & app DB | `PostgreSQL` + `pgvector` + `psycopg` |
+| Background detector loop | `asyncio.create_task` in FastAPI `lifespan` |
