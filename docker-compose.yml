@@ -187,14 +187,14 @@ services:
         SERVICE_PATH: ./AdminServer
     container_name: admin-server
     environment:
-      - SERVER_PORT=9090
+      - SERVER_PORT=${SERVER_PORT_ADMIN:-9090}
       - SPRING_APPLICATION_NAME=admin-server
       - EUREKA_CLIENT_SERVICE-URL_DEFAULTZONE=http://discovery-service:${SERVER_PORT_DISCOVERY}/eureka/
       - SPRING_BOOT_ADMIN_DISCOVERY_SERVICES=*
       - EUREKA_INSTANCE_PREFER_IP_ADDRESS=true
 
     ports:
-      - "9090:9090"
+      - "${SERVER_PORT_ADMIN:-9090}:${SERVER_PORT_ADMIN:-9090}"
 
     depends_on:
       discovery-service:
@@ -203,8 +203,63 @@ services:
     networks:
       - api-gateway-network
 
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    ports:
+      - "${SERVER_PORT_PROMETHEUS:-9091}:${SERVER_PORT_PROMETHEUS:-9091}"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml.tmpl:ro
+      - prometheus_data:/prometheus
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        sed "s/\$${SCRAPE_INTERVAL_SECONDS}/${SCRAPE_INTERVAL_SECONDS:-15}/g" /etc/prometheus/prometheus.yml.tmpl > /tmp/prometheus.yml
+        exec /bin/prometheus --config.file=/tmp/prometheus.yml --storage.tsdb.path=/prometheus --web.listen-address=0.0.0.0:${SERVER_PORT_PROMETHEUS:-9091} --web.enable-remote-write-receiver
+    networks:
+      - api-gateway-network
+
+  loki:
+    image: grafana/loki:latest
+    container_name: loki
+    ports:
+      - "${SERVER_PORT_LOKI:-3100}:3100"
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - loki_data:/loki
+    networks:
+      - api-gateway-network
+
+  alloy:
+    image: grafana/alloy:latest
+    container_name: grafana-alloy
+    environment:
+      - SERVER_PORT_GATEWAY=${SERVER_PORT_GATEWAY:-8080}
+      - SERVER_PORT_PROMETHEUS=${SERVER_PORT_PROMETHEUS:-9091}
+      - SCRAPE_INTERVAL_SECONDS=${SCRAPE_INTERVAL_SECONDS:-15}
+    ports:
+      - "${SERVER_PORT_ALLOY:-12345}:${SERVER_PORT_ALLOY:-12345}"
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy_data:/var/lib/alloy/data
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:${SERVER_PORT_ALLOY:-12345}
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    depends_on:
+      - api-gateway
+      - prometheus
+      - loki
+    networks:
+      - api-gateway-network
+
 volumes:
   postgres_data:
+  prometheus_data:
+  loki_data:
+  alloy_data:
 
 networks:
   api-gateway-network:

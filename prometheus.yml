@@ -1,0 +1,2 @@
+global:
+  scrape_interval: ${SCRAPE_INTERVAL_SECONDS}s

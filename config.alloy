@@ -1,0 +1,52 @@
+// Grafana Alloy Configuration for API Gateway Service (Metrics & Logs)
+
+// 1. Scrape Prometheus metrics from api-gateway and push to Prometheus
+prometheus.scrape "api_gateway" {
+  targets = [{
+    __address__ = format("api-gateway:%s", coalesce(sys.env("SERVER_PORT_GATEWAY"), "8080")),
+    job         = "api-gateway",
+  }]
+
+  metrics_path    = "/actuator/prometheus"
+  scrape_interval = format("%ss", coalesce(sys.env("SCRAPE_INTERVAL_SECONDS"), "15"))
+  forward_to      = [prometheus.remote_write.default.receiver]
+}
+
+prometheus.remote_write "default" {
+  endpoint {
+    url = format("http://prometheus:%s/api/v1/write", coalesce(sys.env("SERVER_PORT_PROMETHEUS"), "9091"))
+  }
+}
+
+// 2. Collect Docker container logs only from api-gateway and push to Loki
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "api_gateway_logs" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/api-gateway"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "api_gateway" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.api_gateway_logs.output
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
