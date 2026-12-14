@@ -76,13 +76,15 @@ Goal: expose clean metrics and JSON logs from the gateway so Alloy can collect t
 ## 3. Phase 2 — Observability infra (`docker-compose.copilot.yml`) — S/M
 
 Create `Observability/` (`prometheus.yml`, `loki-config.yml`, `alloy/config.alloy`) and a `docker-compose.copilot.yml` override:
-- [ ] **Prometheus** (host port `9091`, since `9090` is Spring Boot Admin) as the metrics store, started with `--web.enable-remote-write-receiver` (no gateway scrape job).
-- [ ] **Loki** (port `3100`) with local filesystem storage.
-- [ ] **Grafana Alloy** collecting both signals:
-  - [ ] Metrics: `prometheus.scrape` (`job_name = "api-gateway"`, gateway `:8081`, path `/actuator/prometheus`, every 10–15s) → `prometheus.remote_write` to `http://prometheus:9090/api/v1/write`.
-  - [ ] Logs: `loki.source.docker` (Docker socket mounted) → `loki.write` to Loki.
+- [✅] **Prometheus** (host port `9091`) as the metrics store, started with `--web.enable-remote-write-receiver` (no gateway scrape job).
+
+- [✅] **Loki** (port `3100`) with local filesystem storage.
+- [✅] **Grafana Alloy** collecting both signals:
+  - [✅] Metrics: `prometheus.scrape` (`job_name = "api-gateway"`, gateway `:8081`, path `/actuator/prometheus`, every 10–15s) → `prometheus.remote_write` to `http://prometheus:9090/api/v1/write`.
+  - [✅] Logs: `loki.source.docker` (Docker socket mounted) → `loki.write` to Loki.
+
 - [ ] **pgvector Postgres** (host port `5433`, e.g., `pgvector/pgvector:pg16`) for copilot incidents, chat history, and RAG vectors.
-- [ ] Verify: Prometheus UI (`:9091`) shows `up{job="api-gateway"} == 1` (delivered through Alloy) and Loki (`:3100`) receives gateway JSON logs.
+- [✅] Verify: Prometheus UI (`:9091`) shows `up{job="api-gateway"} == 1` (delivered through Alloy) and Loki (`:3100`) receives gateway JSON logs.
 
 ---
 
@@ -90,13 +92,17 @@ Create `Observability/` (`prometheus.yml`, `loki-config.yml`, `alloy/config.allo
 
 Keep the structure flat and simple — no heavy boilerplate.
 
-- [ ] Initialize `CopilotService/` with Python 3.12+, `fastapi`, `uvicorn`, `httpx`, `pydantic`, `pydantic-settings`, `psycopg[binary]`, `pgvector`, and your AI SDK (`pydantic-ai` or `openai`/`google-genai`/`litellm`).
+- [✅] Initialize `CopilotService/` with Python 3.12+, `fastapi`, `uvicorn`, `httpx`, `pydantic`, `pydantic-settings`, `psycopg[binary]`, `pgvector`, and your AI SDK (`pydantic-ai` or `openai`/`google-genai`/`litellm`).
+
 - [ ] Env config (`.env`): `PROMETHEUS_URL`, `LOKI_URL`, `DATABASE_URL`, `LLM_API_KEY`, `LLM_MODEL`.
+
 - [ ] Simple startup `schema.sql` (`CREATE TABLE IF NOT EXISTS ...`) for:
   - `incidents` (`id`, `route`, `status`, `severity`, `triggered_rules` (JSON: rule, observed value, threshold), `window_start`, `window_end`, `opened_at`, `resolved_at`, `rca_status` (`pending`/`running`/`done`/`failed`), `rca_json`)
+  
   - Partial unique index on `incidents(route) WHERE status = 'OPEN'` (use `route='*'` if a signal has no route)
   - `chat_messages` (`id`, `session_id`, `role`, `content`, `created_at`)
   - `doc_chunks` (`id`, `source`, `heading`, `content`, `embedding vector(...)`)
+  
 - [ ] `GET /health` endpoint + `Dockerfile` added to `docker-compose.copilot.yml`.
 
 ---

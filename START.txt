@@ -1,0 +1,5 @@
+START: docker compose --env-file .env --env-file CopilotService/backend/.env -f docker-compose.yml -f CopilotService/backend/docker-compose.copilot.yml up -d --build
+
+RELOAD COPILOT: docker compose --env-file .env --env-file CopilotService/backend/.env -f docker-compose.yml -f CopilotService/backend/docker-compose.copilot.yml up -d --build --no-deps copilot-service
+
+STOP: docker compose --env-file .env --env-file CopilotService/backend/.env -f docker-compose.yml -f CopilotService/backend/docker-compose.copilot.yml down

@@ -1,0 +1,55 @@
+services:
+  copilot-postgres:
+    image: pgvector/pgvector:pg17-trixie
+    container_name: copilot-postgres
+    environment:
+      POSTGRES_DB: copilot
+      POSTGRES_USER: ${COPILOT_DB_USER}
+      POSTGRES_PASSWORD: ${COPILOT_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${COPILOT_DB_PORT:-5433}:5432"
+    volumes:
+      - copilot_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${COPILOT_DB_USER} -d copilot"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - api-gateway-network
+
+  copilot-service:
+    build:
+      context: ./CopilotService/backend
+      dockerfile: Dockerfile
+    container_name: copilot-service
+    environment:
+      APP_NAME: CopilotService
+      APP_PORT: ${APP_PORT:-8090}
+      DATABASE_URL: postgresql://${COPILOT_DB_USER}:${COPILOT_DB_PASSWORD}@copilot-postgres:5432/copilot
+      EMBEDDING_DIM: ${EMBEDDING_DIM}
+      SCHEMA_PATH: app/db/schema.sql
+      PROMETHEUS_URL: http://prometheus:${SERVER_PORT_PROMETHEUS:-9091}
+      LOKI_URL: http://loki:${SERVER_PORT_LOKI:-3100}
+      LLM_API_KEY: ${LLM_API_KEY}
+      LLM_MODEL: ${LLM_MODEL}
+    ports:
+      - "${APP_PORT:-8090}:${APP_PORT:-8090}"
+    depends_on:
+      copilot-postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:${APP_PORT:-8090}/health')\" || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - api-gateway-network
+
+volumes:
+  copilot_postgres_data:
+
+networks:
+  api-gateway-network:
+    driver: bridge
