@@ -10,6 +10,7 @@ from app.routers import events as events_router
 from app.routers import incidents as incidents_router
 from app.routers import logs as logs_router
 from app.routers import metrics as metrics_router
+from app.routers import rag as rag_router
 from app.services.detector import IncidentDetector
 from app.services.events import EventBus
 from app.services.incident_store import IncidentStore
@@ -17,6 +18,7 @@ from app.services.logs_service import LogsService
 from app.services.loki import LokiClient
 from app.services.metrics_service import MetricsService
 from app.services.prometheus import PrometheusClient
+from app.services.rag_service import RagService
 from app.services.rca_service import RCAScheduler
 
 
@@ -32,6 +34,7 @@ async def lifespan(app: FastAPI):
     metrics = MetricsService(client=prom)
     logs = LogsService(loki=loki)
     detector = IncidentDetector(prom=prom, logs=logs, store=store, events=events, rca=rca)
+    rag = RagService()
 
     services = AppServices(
         prom=prom,
@@ -41,6 +44,7 @@ async def lifespan(app: FastAPI):
         metrics=metrics,
         logs=logs,
         detector=detector,
+        rag=rag,
     )
     app.state.services = services
 
@@ -68,6 +72,7 @@ app.include_router(metrics_router.router)
 app.include_router(incidents_router.router)
 app.include_router(events_router.router)
 app.include_router(logs_router.router)
+app.include_router(rag_router.router)
 
 
 @app.get("/health")

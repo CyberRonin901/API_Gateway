@@ -146,12 +146,12 @@ Keep the structure flat and simple — no heavy boilerplate.
 
 ## 7. Phase 6 — Simple RAG over runbooks — S/M
 
-- [ ] Write 4–5 short Markdown runbooks in `docs/rag/` (e.g., `circuit-breaker-open.md`, `high-latency.md`, `5xx-spike.md`, `rate-limit-429.md`, `gateway-architecture.md`).
-- [ ] Ingestion script/endpoint (`POST /api/rag/ingest`):
-  - [ ] Read `.md` files, split by `##` headings into chunks.
-  - [ ] Generate embeddings using your LLM/embedding provider.
-  - [ ] Upsert into `doc_chunks` in `pgvector`.
-- [ ] `search_runbooks(query)` function: embed query, run cosine similarity (`<=>`) in Postgres, return top 3 chunks with source filenames.
+- [✅] Write 4–5 short Markdown runbooks in `docs/rag/` (e.g., `circuit-breaker-open.md`, `high-latency.md`, `5xx-spike.md`, `rate-limit-429.md`, `gateway-architecture.md`).
+- [✅] Ingestion script/endpoint (`POST /api/rag/ingest`):
+  - [✅] Read `.md` files, split by `##` headings into chunks.
+  - [✅] Generate embeddings using your LLM/embedding provider.
+  - [✅] Upsert into `doc_chunks` in `pgvector`.
+- [✅] `search_runbooks(query)` function: embed query, run cosine similarity (`<=>`) in Postgres, return top 3 chunks with source filenames.
 
 ---
 

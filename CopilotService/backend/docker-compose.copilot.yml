@@ -26,11 +26,16 @@ services:
       APP_PORT: ${APP_PORT:-8090}
       DATABASE_URL: postgresql://${COPILOT_DB_USER}:${COPILOT_DB_PASSWORD}@copilot-postgres:5432/copilot
       EMBEDDING_DIM: ${EMBEDDING_DIM}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-gemini-embedding-2}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      RUNBOOKS_DIR: ${RUNBOOKS_DIR:-docs/rag}
       SCHEMA_PATH: app/db/schema.sql
       PROMETHEUS_URL: ${PROMETHEUS_URL:-http://prometheus:${SERVER_PORT_PROMETHEUS:-9090}}
       LOKI_URL: ${LOKI_URL:-http://loki:${SERVER_PORT_LOKI:-3100}}
       LLM_API_KEY: ${LLM_API_KEY}
       LLM_MODEL: ${LLM_MODEL}
+    volumes:
+      - ./CopilotService/backend/docs:/app/docs:ro
     ports:
       - "${APP_PORT:-8090}:${APP_PORT:-8090}"
     depends_on:

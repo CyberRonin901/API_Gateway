@@ -18,6 +18,15 @@ class Settings(BaseSettings):
 
     llm_api_key: str = ""
     llm_model: str = ""
+    embedding_model: str = "gemini-embedding-2"
+    embedding_api_key: str = ""
+    runbooks_dir: str = "docs/rag"
+    rag_default_top_k: int = 3
+
+    @property
+    def resolved_embedding_api_key(self) -> str:
+        """Return the configured embedding API key, falling back to LLM_API_KEY."""
+        return (self.embedding_api_key or self.llm_api_key).strip()
 
     # --- PromQL metric names (Spring Cloud Gateway + Resilience4j defaults) ---
     metric_http_requests_total: str = "spring_cloud_gateway_requests_seconds_count"

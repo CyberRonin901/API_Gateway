@@ -15,7 +15,7 @@
 
 - List all the files that were changed / created and a short description of what was created / changed.
 
-- Do not check outside this folder i.e. the Backend folder
+- Do not check outside this folder i.e. the Backend folder unless mentioned.
 
 - Keep the code simple and easy to understand.
 

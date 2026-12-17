@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from app.services.loki import LokiClient
     from app.services.metrics_service import MetricsService
     from app.services.prometheus import PrometheusClient
+    from app.services.rag_service import RagService
 
 
 @dataclass
@@ -29,6 +30,7 @@ class AppServices:
     metrics: MetricsService
     logs: LogsService
     detector: IncidentDetector
+    rag: RagService
     detector_task: asyncio.Task[None] | None = None
 
 
