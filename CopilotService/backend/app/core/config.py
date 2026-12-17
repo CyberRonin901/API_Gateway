@@ -1,4 +1,7 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DEFAULT_LLM_MODEL = "gemini-2.5-flash"
 
 
 class Settings(BaseSettings):
@@ -17,11 +20,27 @@ class Settings(BaseSettings):
     loki_url: str = "http://loki:3100"
 
     llm_api_key: str = ""
-    llm_model: str = ""
+    llm_model: str = _DEFAULT_LLM_MODEL
     embedding_model: str = "gemini-embedding-2"
     embedding_api_key: str = ""
     runbooks_dir: str = "docs/rag"
     rag_default_top_k: int = 3
+    app_timezone: str = ""
+
+    # --- Chat orchestrator settings ---
+    chat_max_tool_calls: int = Field(default=6, ge=0)
+    chat_history_limit: int = Field(default=10, ge=0)
+    chat_timeout_seconds: float = Field(default=90.0, gt=0)
+
+    @property
+    def resolved_llm_api_key(self) -> str:
+        """Return the configured LLM API key."""
+        return self.llm_api_key.strip()
+
+    @property
+    def resolved_llm_model(self) -> str:
+        """Return the configured LLM model, defaulting to gemini-2.5-flash."""
+        return self.llm_model.strip() or _DEFAULT_LLM_MODEL
 
     @property
     def resolved_embedding_api_key(self) -> str:

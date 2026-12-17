@@ -6,11 +6,13 @@ from fastapi import FastAPI, HTTPException, status
 from app.core.config import settings
 from app.core.state import AppServices
 from app.db.database import check_db, init_db
+from app.routers import chat as chat_router
 from app.routers import events as events_router
 from app.routers import incidents as incidents_router
 from app.routers import logs as logs_router
 from app.routers import metrics as metrics_router
 from app.routers import rag as rag_router
+from app.services.chat_service import ChatService
 from app.services.detector import IncidentDetector
 from app.services.events import EventBus
 from app.services.incident_store import IncidentStore
@@ -35,6 +37,7 @@ async def lifespan(app: FastAPI):
     logs = LogsService(loki=loki)
     detector = IncidentDetector(prom=prom, logs=logs, store=store, events=events, rca=rca)
     rag = RagService()
+    chat = ChatService()
 
     services = AppServices(
         prom=prom,
@@ -45,6 +48,7 @@ async def lifespan(app: FastAPI):
         logs=logs,
         detector=detector,
         rag=rag,
+        chat=chat,
     )
     app.state.services = services
 
@@ -73,6 +77,7 @@ app.include_router(incidents_router.router)
 app.include_router(events_router.router)
 app.include_router(logs_router.router)
 app.include_router(rag_router.router)
+app.include_router(chat_router.router)
 
 
 @app.get("/health")

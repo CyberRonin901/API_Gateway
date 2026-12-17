@@ -41,6 +41,13 @@ _MIN_STEP_SECONDS = 15
 _CB_TARGET_SAMPLES = 120
 
 
+class ToolResult(BaseModel):
+    """Shared envelope fields returned by every copilot tool."""
+
+    has_data: bool
+    error: str | None = None
+
+
 class RouteOverview(BaseModel):
     """Aggregated gateway metrics for one route over [start, end]."""
 
@@ -54,14 +61,12 @@ class RouteOverview(BaseModel):
     circuit_breaker_state: str | None = None
 
 
-class GatewayOverviewResult(BaseModel):
+class GatewayOverviewResult(ToolResult):
     """All-route summary returned by get_gateway_overview."""
 
     start: str
     end: str
     routes: list[RouteOverview] = Field(default_factory=list)
-    has_data: bool
-    error: str | None = None
 
 
 class LatencyBucket(BaseModel):
@@ -73,7 +78,7 @@ class LatencyBucket(BaseModel):
     p99_ms: float | None = None
 
 
-class LatencyPercentilesResult(BaseModel):
+class LatencyPercentilesResult(ToolResult):
     """Summary and bucketed latency percentiles for a single route."""
 
     route: str
@@ -85,8 +90,6 @@ class LatencyPercentilesResult(BaseModel):
     step_seconds: int
     bucket_window_seconds: int
     buckets: list[LatencyBucket] = Field(default_factory=list)
-    has_data: bool
-    error: str | None = None
 
 
 class ErrorRateBucket(BaseModel):
@@ -98,7 +101,7 @@ class ErrorRateBucket(BaseModel):
     total_requests: float | None = None
 
 
-class ErrorRateResult(BaseModel):
+class ErrorRateResult(ToolResult):
     """Summary and bucketed 5xx error rate for a single route."""
 
     route: str
@@ -110,8 +113,6 @@ class ErrorRateResult(BaseModel):
     step_seconds: int
     bucket_window_seconds: int
     buckets: list[ErrorRateBucket] = Field(default_factory=list)
-    has_data: bool
-    error: str | None = None
 
 
 class CircuitBreakerInterval(BaseModel):
@@ -132,14 +133,12 @@ class CircuitBreakerHistory(BaseModel):
     intervals: list[CircuitBreakerInterval] = Field(default_factory=list)
 
 
-class CircuitBreakerStatesResult(BaseModel):
+class CircuitBreakerStatesResult(ToolResult):
     """Circuit-breaker state history over [start, end]."""
 
     start: str
     end: str
     breakers: list[CircuitBreakerHistory] = Field(default_factory=list)
-    has_data: bool
-    error: str | None = None
 
 
 class ToolLogEntry(BaseModel):
@@ -158,7 +157,7 @@ class ToolLogEntry(BaseModel):
     message: str = ""
 
 
-class LogSearchResult(BaseModel):
+class LogSearchResult(ToolResult):
     """Bounded log search response returned by search_logs."""
 
     start: str
@@ -169,17 +168,13 @@ class LogSearchResult(BaseModel):
     capped: bool
     count: int
     logs: list[ToolLogEntry] = Field(default_factory=list)
-    has_data: bool
-    error: str | None = None
 
 
-class RunbookSearchToolResult(BaseModel):
+class RunbookSearchToolResult(ToolResult):
     """Runbook chunks returned by search_runbooks."""
 
     query: str
     chunks: list[RunbookSearchResult] = Field(default_factory=list)
-    has_data: bool
-    error: str | None = None
 
 
 @dataclass(frozen=True)

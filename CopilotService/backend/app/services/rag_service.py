@@ -8,13 +8,13 @@ from typing import Any
 import psycopg
 from pgvector import Vector
 from pgvector.psycopg import register_vector_async
-from psycopg.rows import dict_row
 from pydantic import BaseModel
 from pydantic_ai.embeddings import Embedder, EmbeddingSettings
 from pydantic_ai.embeddings.google import GoogleEmbeddingModel
 from pydantic_ai.providers.google import GoogleProvider
 
 from app.core.config import settings
+from app.db.database import open_async_conn
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -138,11 +138,7 @@ class RagService:
         return self._embedder
 
     async def _connect(self) -> psycopg.AsyncConnection[dict[str, Any]]:
-        conn = await psycopg.AsyncConnection.connect(
-            self._database_url,
-            connect_timeout=5,
-            row_factory=dict_row,
-        )
+        conn = await open_async_conn(self._database_url)
         try:
             await register_vector_async(conn)
         except Exception:

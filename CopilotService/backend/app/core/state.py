@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from fastapi import Request
 
 if TYPE_CHECKING:
+    from app.services.chat_service import ChatService
     from app.services.detector import IncidentDetector
     from app.services.events import EventBus
     from app.services.incident_store import IncidentStore
@@ -31,6 +32,7 @@ class AppServices:
     logs: LogsService
     detector: IncidentDetector
     rag: RagService
+    chat: ChatService
     detector_task: asyncio.Task[None] | None = None
 
 

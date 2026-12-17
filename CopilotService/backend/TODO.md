@@ -167,14 +167,14 @@ Time-based tools take explicit UTC `start` and `end`, never only "last N minutes
 - [✅] `search_runbooks(query)`
 
 ### 8.2 Chat orchestrator (`POST /api/chat`)
-- [ ] System prompt: *"You are an API Gateway ops copilot. Always use tools to check real metrics/logs before answering. Cite exact values and time windows. If data is missing, say 'insufficient evidence'. Recommend fixes from runbooks."*
-- [ ] Inject current UTC/local timestamp into the prompt so relative times (*"last 15m"*) work.
-- [ ] Cap tool calls per turn (e.g., max 6 calls).
-- [ ] Load/save recent turns from `chat_messages` by `session_id`.
-- [ ] Stream response tokens back to the UI over SSE.
+- [✅] System prompt: *"You are an API Gateway ops copilot. Always use tools to check real metrics/logs before answering. Cite exact values and time windows. If data is missing, say 'insufficient evidence'. Recommend fixes from runbooks."*
+- [✅] Inject current UTC/local timestamp into the prompt so relative times (*"last 15m"*) work.
+- [✅] Cap tool calls per turn (e.g., max 6 calls).
+- [✅] Load/save recent turns from `chat_messages` by `session_id`.
+- [✅] Stream response tokens back to the UI over SSE.
 
 ### 8.3 Incident RCA (background task)
-- [ ] Wait ~30s after the incident opens so related rules can attach, then set `rca_status='running'`.
+- [ ] Wait ~15-20s after the incident opens so related rules can attach, then set `rca_status='running'`.
 - [ ] Fix the evidence window once and store it: `window_start` = first breach − 5m, `window_end` = RCA start. Retries reuse it.
 - [ ] Pre-fetch metrics, breaker state and up to 20 error logs for that window deterministically.
 - [ ] Pass the triggered rules, observed values, thresholds, window, pre-fetched data and runbook chunks to the LLM.

@@ -1,11 +1,25 @@
 from pathlib import Path
+from typing import Any
 
 import psycopg
 from pgvector.psycopg import register_vector
+from psycopg.rows import dict_row
 
 from app.core.config import settings
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+async def open_async_conn(
+    database_url: str | None = None,
+) -> psycopg.AsyncConnection[dict[str, Any]]:
+    """Open an async PostgreSQL connection returning dict rows."""
+    return await psycopg.AsyncConnection.connect(
+        database_url or settings.database_url,
+        connect_timeout=5,
+        row_factory=dict_row,
+    )
+
 
 def get_vector_conn() -> psycopg.Connection:
     """Open a connection that can read and write vector values."""

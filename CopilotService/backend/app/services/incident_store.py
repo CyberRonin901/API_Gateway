@@ -7,10 +7,10 @@ from datetime import datetime
 from typing import Any, Literal
 
 import psycopg
-from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.config import settings
+from app.db.database import open_async_conn
 
 IncidentStatus = Literal["OPEN", "RESOLVED"]
 IncidentSeverity = Literal["SEV1", "SEV2"]
@@ -55,11 +55,7 @@ class IncidentStore:
         self._database_url = database_url or settings.database_url
 
     async def _connect(self) -> psycopg.AsyncConnection[dict[str, Any]]:
-        return await psycopg.AsyncConnection.connect(
-            self._database_url,
-            connect_timeout=5,
-            row_factory=dict_row,
-        )
+        return await open_async_conn(self._database_url)
 
     async def get_open_incident(self, route: str) -> IncidentRecord | None:
         """Return the active OPEN incident for a route, if any."""
