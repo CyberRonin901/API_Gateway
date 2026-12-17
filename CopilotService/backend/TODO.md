@@ -120,27 +120,27 @@ Keep the structure flat and simple — no heavy boilerplate.
 - [✅] Endpoints: `GET /api/metrics/overview` and `GET /api/metrics/range?metric=&route=&window=`.
 
 ### 5.2 Simple detector loop
-- [ ] Background `asyncio` task running every ~15s on FastAPI `lifespan`; one failed check must not kill the loop.
-- [ ] All thresholds and counts below come from config:
-  - [ ] **Rule 1:** 5xx error rate > 5% for a route over 1m
-  - [ ] **Rule 2:** P99 latency > 1000ms for a route over 1m
-  - [ ] **Rule 3:** Circuit breaker state is `OPEN` (map each breaker name to its route)
-  - [ ] **Rule 4:** more than 10 `ERROR` log lines for a route in 1m (LogQL count, using the field names your JSON log format really emits)
-- [ ] **Minimum traffic:** evaluate Rules 1 and 2 only if the window has at least 20 requests; otherwise the result is `unknown`.
-- [ ] Each rule returns `breach`, `healthy` or `unknown`. Query errors, empty results and stale samples are `unknown`, never `healthy`.
-- [ ] **Stale telemetry:** if Prometheus or Loki is unreachable, or gateway metrics stop arriving for 1m, show a "telemetry missing" alert (no LLM call). Silent logs alone are not proof of failure when there is no traffic.
-- [ ] **Flapping:** open after 3 consecutive breaches; auto-resolve only after every triggered rule is `healthy` for 4 consecutive checks. `unknown` never counts towards resolving; keep manual Resolve for routes whose traffic has stopped.
-- [ ] **Dedupe and grouping:** one `OPEN` incident per route. Later rules that breach are appended to `triggered_rules`, with no new incident or LLM call.
-- [ ] When a new incident opens: save it to Postgres **first** (`rca_status='pending'`), push an SSE event (`GET /api/events`), then schedule RCA as a separate task so the detector never waits on the LLM.
-- [ ] On startup, re-queue incidents left in `pending` or `running`.
+- [✅] Background `asyncio` task running every ~15s on FastAPI `lifespan`; one failed check must not kill the loop.
+- [✅] All thresholds and counts below come from config:
+  - [✅] **Rule 1:** 5xx error rate > 5% for a route over 1m
+  - [✅] **Rule 2:** P99 latency > 1000ms for a route over 1m
+  - [✅] **Rule 3:** Circuit breaker state is `OPEN` (map each breaker name to its route)
+  - [✅] **Rule 4:** more than 10 `ERROR` log lines for a route in 1m (LogQL count, using the field names your JSON log format really emits)
+- [✅] **Minimum traffic:** evaluate Rules 1 and 2 only if the window has at least 20 requests; otherwise the result is `unknown`.
+- [✅] Each rule returns `breach`, `healthy` or `unknown`. Query errors, empty results and stale samples are `unknown`, never `healthy`.
+- [✅] **Stale telemetry:** if Prometheus or Loki is unreachable, or gateway metrics stop arriving for 1m, show a "telemetry missing" alert (no LLM call). Silent logs alone are not proof of failure when there is no traffic.
+- [✅] **Flapping:** open after 3 consecutive breaches; auto-resolve only after every triggered rule is `healthy` for 4 consecutive checks. `unknown` never counts towards resolving; keep manual Resolve for routes whose traffic has stopped.
+- [✅] **Dedupe and grouping:** one `OPEN` incident per route. Later rules that breach are appended to `triggered_rules`, with no new incident or LLM call.
+- [✅] When a new incident opens: save it to Postgres **first** (`rca_status='pending'`), push an SSE event (`GET /api/events`), then schedule RCA as a separate task so the detector never waits on the LLM.
+- [✅] On startup, re-queue incidents left in `pending` or `running`.
 
 ---
 
 ## 6. Phase 5 — Live logs — S
 
-- [ ] `LokiClient` using `httpx.AsyncClient` calling `/loki/api/v1/query_range`.
-- [ ] `GET /api/logs?route=&level=&status=&limit=100` for log search/history.
-- [ ] `GET /api/logs/stream` (SSE): poll Loki every 2s using the last seen timestamp and push new log lines to the UI. *(Much simpler than WebSocket tailing for an MVP.)*
+- [✅] `LokiClient` using `httpx.AsyncClient` calling `/loki/api/v1/query_range`.
+- [✅] `GET /api/logs?route=&level=&status=&limit=100` for log search/history.
+- [✅] `GET /api/logs/stream` (SSE): poll Loki every 2s using the last seen timestamp and push new log lines to the UI. *(Much simpler than WebSocket tailing for an MVP.)*
 
 ---
 

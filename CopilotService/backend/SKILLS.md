@@ -16,3 +16,7 @@
 - List all the files that were changed / created and a short description of what was created / changed.
 
 - Do not check outside this folder i.e. the Backend folder
+
+- Keep the code simple and easy to understand.
+
+- I am building an MVP so do not try to make it production grade, keep the implementation simple without using any advanced or clever techniques

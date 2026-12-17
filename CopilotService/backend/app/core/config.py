@@ -38,7 +38,17 @@ class Settings(BaseSettings):
     loki_gateway_container: str = "api-gateway"
     loki_level_field: str = "level"
     loki_route_field: str = "route"
+    loki_status_field: str = "status"
     loki_error_level: str = "ERROR"
+
+    # --- Live logs API & SSE stream settings ---
+    logs_default_window: str = "15m"
+    logs_default_limit: int = 100
+    logs_max_limit: int = 500
+    logs_stream_poll_interval_seconds: float = 2.0
+    logs_stream_initial_lookback_seconds: int = 30
+    logs_stream_batch_limit: int = 100
+    logs_stream_keepalive_seconds: float = 15.0
 
     # --- Detector loop & rule thresholds ---
     detector_enabled: bool = True
