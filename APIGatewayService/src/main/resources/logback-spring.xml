@@ -4,15 +4,17 @@
     <springProperty scope="context" name="LOGS" source="logback.log.file.path" defaultValue="./logs"/>
 
     <appender name="Console" class="ch.qos.logback.core.ConsoleAppender">
-        <encoder>
-            <Pattern>%black(%d{ISO8601}) %highlight(%-5level) [%blue(%t)] %yellow(%C{1}): %msg%n%throwable</Pattern>
+        <encoder class="org.springframework.boot.logging.logback.StructuredLogEncoder">
+            <format>${CONSOLE_LOG_STRUCTURED_FORMAT:-logstash}</format>
+            <charset>${CONSOLE_LOG_CHARSET:-UTF-8}</charset>
         </encoder>
     </appender>
 
     <appender name="RollingFile" class="ch.qos.logback.core.rolling.RollingFileAppender">
         <file>${LOGS}/gw_log.log</file>
-        <encoder>
-            <Pattern>%d %p %C{1} [%t] %m%n</Pattern>
+        <encoder class="org.springframework.boot.logging.logback.StructuredLogEncoder">
+            <format>${FILE_LOG_STRUCTURED_FORMAT:-logstash}</format>
+            <charset>${FILE_LOG_CHARSET:-UTF-8}</charset>
         </encoder>
         <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
             <fileNamePattern>${LOGS}/archived/gw_log.%d{yyyy-MM-dd}.%i.log</fileNamePattern>

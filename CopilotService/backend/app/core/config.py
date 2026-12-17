@@ -13,11 +13,45 @@ class Settings(BaseSettings):
     embedding_dim: int = 1536
     schema_path: str = "app/db/schema.sql"
 
-    prometheus_url: str = "http://prometheus:9091"
+    prometheus_url: str = "http://prometheus:9090"
     loki_url: str = "http://loki:3100"
 
     llm_api_key: str = ""
     llm_model: str = ""
+
+    # --- PromQL metric names (Spring Cloud Gateway + Resilience4j defaults) ---
+    metric_http_requests_total: str = "spring_cloud_gateway_requests_seconds_count"
+    metric_http_requests_seconds_bucket: str = "spring_cloud_gateway_requests_seconds_bucket"
+    metric_http_requests_seconds_count: str = "spring_cloud_gateway_requests_seconds_count"
+    metric_circuit_breaker_state: str = "resilience4j_circuitbreaker_state"
+    metric_rate_limit_rejected_total: str = "gateway_ratelimit_rejected_total"
+
+    # --- Route -> circuit breaker name map ---
+    # Maps gateway route IDs to Resilience4j circuit breaker names.
+    # Your FilterChainConfig uses route "SERVICE-A" with breaker name "CIRCUIT-BREAKER".
+    # Override via env var: CIRCUIT_BREAKER_ROUTE_MAP='{"SERVICE-A":"CIRCUIT-BREAKER"}'
+    circuit_breaker_route_map: dict[str, str] = {
+        "SERVICE-A": "CIRCUIT-BREAKER",
+    }
+
+    # --- Loki log query settings ---
+    loki_gateway_container: str = "api-gateway"
+    loki_level_field: str = "level"
+    loki_route_field: str = "route"
+    loki_error_level: str = "ERROR"
+
+    # --- Detector loop & rule thresholds ---
+    detector_enabled: bool = True
+    detector_interval_seconds: float = 15.0
+    detector_window: str = "1m"
+    detector_min_requests: int = 20
+    detector_error_rate_threshold: float = 0.05
+    detector_p99_latency_ms_threshold: float = 1000.0
+    detector_error_log_threshold: int = 10
+    detector_breach_consecutive: int = 3
+    detector_resolve_consecutive: int = 4
+    detector_stale_seconds: float = 60.0
+    detector_gateway_job: str = "api-gateway"
 
 
 settings = Settings()

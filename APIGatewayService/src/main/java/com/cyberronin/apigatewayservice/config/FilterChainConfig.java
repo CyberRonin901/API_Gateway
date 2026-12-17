@@ -31,7 +31,8 @@ public class FilterChainConfig {
                              KeyResolver perJWTKeyResolver,
 
                              @Qualifier("perIPKeyResolver")
-                             KeyResolver perIPKeyResolver) {
+                             KeyResolver perIPKeyResolver)
+    {
         this.authFilter = authFilter;
         this.roleFilter = roleFilter;
         this.redisRateLimiter = redisRateLimiter;
@@ -43,10 +44,10 @@ public class FilterChainConfig {
     public RouteLocator serviceA_Route(RouteLocatorBuilder builder) {
         return builder.routes()
                 .route("SERVICE-A", r -> r
-                        .path("/demo/**")
+                        .path("/service-a/**")
                         .filters(f -> f
                                 // Rewrite Path to strip /demo and convert ex. /demo/hello to /hello and send to Service-A
-                                .rewritePath("/demo/(?<segment>.*)", "/${segment}")
+                                .rewritePath("/service-a/(?<segment>.*)", "/${segment}")
 
 //                                 Authentication
                                 .filter(authFilter.apply(new AuthenticationFilter.Config()))
@@ -54,9 +55,9 @@ public class FilterChainConfig {
                                 .filter(roleFilter.apply(config -> config.setRequiredRole("ROLE_USER")))
 
 //                                 Rate Limiting
-//                                .requestRateLimiter(config -> config
-//                                        .setRateLimiter(redisRateLimiter)
-//                                        .setKeyResolver(perJWTKeyResolver))
+                                .requestRateLimiter(config -> config
+                                        .setRateLimiter(redisRateLimiter)
+                                        .setKeyResolver(perJWTKeyResolver))
 
                                 // Retry (exponential retry + jitter)
                                 .retry(retryConfig -> retryConfig

@@ -6,8 +6,6 @@ services:
       POSTGRES_DB: copilot
       POSTGRES_USER: ${COPILOT_DB_USER}
       POSTGRES_PASSWORD: ${COPILOT_DB_PASSWORD}
-    ports:
-      - "127.0.0.1:${COPILOT_DB_PORT:-5433}:5432"
     volumes:
       - copilot_postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -29,8 +27,8 @@ services:
       DATABASE_URL: postgresql://${COPILOT_DB_USER}:${COPILOT_DB_PASSWORD}@copilot-postgres:5432/copilot
       EMBEDDING_DIM: ${EMBEDDING_DIM}
       SCHEMA_PATH: app/db/schema.sql
-      PROMETHEUS_URL: http://prometheus:${SERVER_PORT_PROMETHEUS:-9091}
-      LOKI_URL: http://loki:${SERVER_PORT_LOKI:-3100}
+      PROMETHEUS_URL: ${PROMETHEUS_URL:-http://prometheus:${SERVER_PORT_PROMETHEUS:-9090}}
+      LOKI_URL: ${LOKI_URL:-http://loki:${SERVER_PORT_LOKI:-3100}}
       LLM_API_KEY: ${LLM_API_KEY}
       LLM_MODEL: ${LLM_MODEL}
     ports:

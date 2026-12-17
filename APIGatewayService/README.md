@@ -11,7 +11,3 @@
 ### TODO:
 - Add performance benchmarks (wrk2 and Spring boot admin)
 - Fix readme and diagrams
-
-### Learn
-- How does token bucket algo work for rate limiting
-- Bcrypt

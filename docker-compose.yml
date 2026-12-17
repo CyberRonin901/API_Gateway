@@ -187,14 +187,14 @@ services:
         SERVICE_PATH: ./AdminServer
     container_name: admin-server
     environment:
-      - SERVER_PORT=${SERVER_PORT_ADMIN:-9090}
+      - SERVER_PORT=${SERVER_PORT_ADMIN}
       - SPRING_APPLICATION_NAME=admin-server
       - EUREKA_CLIENT_SERVICE-URL_DEFAULTZONE=http://discovery-service:${SERVER_PORT_DISCOVERY}/eureka/
       - SPRING_BOOT_ADMIN_DISCOVERY_SERVICES=*
       - EUREKA_INSTANCE_PREFER_IP_ADDRESS=true
 
     ports:
-      - "${SERVER_PORT_ADMIN:-9090}:${SERVER_PORT_ADMIN:-9090}"
+      - "${SERVER_PORT_ADMIN}:${SERVER_PORT_ADMIN}"
 
     depends_on:
       discovery-service:
@@ -207,7 +207,7 @@ services:
     image: prom/prometheus:latest
     container_name: prometheus
     ports:
-      - "${SERVER_PORT_PROMETHEUS:-9091}:${SERVER_PORT_PROMETHEUS:-9091}"
+      - "${SERVER_PORT_PROMETHEUS:-9090}:9090"
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml.tmpl:ro
       - prometheus_data:/prometheus
@@ -215,7 +215,7 @@ services:
     command:
       - |
         sed "s/\$${SCRAPE_INTERVAL_SECONDS}/${SCRAPE_INTERVAL_SECONDS:-15}/g" /etc/prometheus/prometheus.yml.tmpl > /tmp/prometheus.yml
-        exec /bin/prometheus --config.file=/tmp/prometheus.yml --storage.tsdb.path=/prometheus --web.listen-address=0.0.0.0:${SERVER_PORT_PROMETHEUS:-9091} --web.enable-remote-write-receiver
+        exec /bin/prometheus --config.file=/tmp/prometheus.yml --storage.tsdb.path=/prometheus --web.listen-address=0.0.0.0:${SERVER_PORT_PROMETHEUS:-9090} --web.enable-remote-write-receiver
     networks:
       - api-gateway-network
 
@@ -234,18 +234,18 @@ services:
     image: grafana/alloy:latest
     container_name: grafana-alloy
     environment:
-      - SERVER_PORT_GATEWAY=${SERVER_PORT_GATEWAY:-8080}
-      - SERVER_PORT_PROMETHEUS=${SERVER_PORT_PROMETHEUS:-9091}
+      - SERVER_PORT_GATEWAY=${SERVER_PORT_GATEWAY}
+      - SERVER_PORT_PROMETHEUS=${SERVER_PORT_PROMETHEUS}
       - SCRAPE_INTERVAL_SECONDS=${SCRAPE_INTERVAL_SECONDS:-15}
     ports:
-      - "${SERVER_PORT_ALLOY:-12345}:${SERVER_PORT_ALLOY:-12345}"
+      - "${SERVER_PORT_ALLOY}:${SERVER_PORT_ALLOY}"
     volumes:
       - ./config.alloy:/etc/alloy/config.alloy:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - alloy_data:/var/lib/alloy/data
     command:
       - run
-      - --server.http.listen-addr=0.0.0.0:${SERVER_PORT_ALLOY:-12345}
+      - --server.http.listen-addr=0.0.0.0:${SERVER_PORT_ALLOY}
       - --storage.path=/var/lib/alloy/data
       - /etc/alloy/config.alloy
     depends_on:

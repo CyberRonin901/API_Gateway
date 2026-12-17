@@ -59,9 +59,9 @@ Goal: expose clean metrics and JSON logs from the gateway so Alloy can collect t
 
 ### Metrics
 - [✅] Ensure `micrometer-registry-prometheus` is in `APIGatewayService` and `/actuator/prometheus` is exposed on a separate management port (`management.server.port=8081`).
-- [ ] Enable histogram buckets for gateway HTTP request timers (so Prometheus can compute P95/P99 with `histogram_quantile`).
+- [✅] Enable histogram buckets for gateway HTTP request timers (so Prometheus can compute P95/P99 with `histogram_quantile`).
 - [✅] Confirm Resilience4j circuit-breaker & retry metrics are exported (`resilience4j-micrometer`).
-- [ ] Add 1–2 custom counters if missing (e.g., `gateway_ratelimit_rejected_total` where 429s happen).
+- [✅] Add 1–2 custom counters if missing (e.g., `gateway_ratelimit_rejected_total` where 429s happen).
 
 ### Logs
 - [✅] Enable Spring Boot structured JSON console logging (`logging.structured.format.console=logstash` or `ecs`).
@@ -70,7 +70,7 @@ Goal: expose clean metrics and JSON logs from the gateway so Alloy can collect t
 
 ### Test failure endpoints (in Service A/B)
 - [ ] Add simple `/slow?ms=2000` and `/fail` endpoints to Service A/B so you can trigger real incidents later.
-
+- [✅] Add `/500Error` endpoint for server error with logs
 ---
 
 ## 3. Phase 2 — Observability infra (`docker-compose.copilot.yml`) — S/M
@@ -83,7 +83,7 @@ Create `Observability/` (`prometheus.yml`, `loki-config.yml`, `alloy/config.allo
   - [✅] Metrics: `prometheus.scrape` (`job_name = "api-gateway"`, gateway `:8081`, path `/actuator/prometheus`, every 10–15s) → `prometheus.remote_write` to `http://prometheus:9090/api/v1/write`.
   - [✅] Logs: `loki.source.docker` (Docker socket mounted) → `loki.write` to Loki.
 
-- [ ] **pgvector Postgres** (host port `5433`, e.g., `pgvector/pgvector:pg16`) for copilot incidents, chat history, and RAG vectors.
+- [✅] **pgvector Postgres** (host port `5433`, e.g., `pgvector/pgvector:pg16`) for copilot incidents, chat history, and RAG vectors.
 - [✅] Verify: Prometheus UI (`:9091`) shows `up{job="api-gateway"} == 1` (delivered through Alloy) and Loki (`:3100`) receives gateway JSON logs.
 
 ---
@@ -94,30 +94,30 @@ Keep the structure flat and simple — no heavy boilerplate.
 
 - [✅] Initialize `CopilotService/` with Python 3.12+, `fastapi`, `uvicorn`, `httpx`, `pydantic`, `pydantic-settings`, `psycopg[binary]`, `pgvector`, and your AI SDK (`pydantic-ai` or `openai`/`google-genai`/`litellm`).
 
-- [ ] Env config (`.env`): `PROMETHEUS_URL`, `LOKI_URL`, `DATABASE_URL`, `LLM_API_KEY`, `LLM_MODEL`.
+- [✅] Env config (`.env`): `PROMETHEUS_URL`, `LOKI_URL`, `DATABASE_URL`, `LLM_API_KEY`, `LLM_MODEL`.
 
-- [ ] Simple startup `schema.sql` (`CREATE TABLE IF NOT EXISTS ...`) for:
+- [✅] Simple startup `schema.sql` (`CREATE TABLE IF NOT EXISTS ...`) for:
   - `incidents` (`id`, `route`, `status`, `severity`, `triggered_rules` (JSON: rule, observed value, threshold), `window_start`, `window_end`, `opened_at`, `resolved_at`, `rca_status` (`pending`/`running`/`done`/`failed`), `rca_json`)
   
   - Partial unique index on `incidents(route) WHERE status = 'OPEN'` (use `route='*'` if a signal has no route)
   - `chat_messages` (`id`, `session_id`, `role`, `content`, `created_at`)
   - `doc_chunks` (`id`, `source`, `heading`, `content`, `embedding vector(...)`)
   
-- [ ] `GET /health` endpoint + `Dockerfile` added to `docker-compose.copilot.yml`.
+- [✅] `GET /health` endpoint + `Dockerfile` added to `docker-compose.copilot.yml`.
 
 ---
 
 ## 5. Phase 4 — Metrics API & simple incident detector — M
 
 ### 5.1 Metrics client & endpoints
-- [ ] `PrometheusClient` using `httpx.AsyncClient` (`/api/v1/query`, `/api/v1/query_range`).
-- [ ] 4–5 core PromQL queries:
-  - [ ] Throughput (RPS) per route
-  - [ ] P95 / P99 latency per route (`histogram_quantile`)
-  - [ ] 5xx error rate per route
-  - [ ] Circuit-breaker state
-  - [ ] Rate-limit rejections (429s)
-- [ ] Endpoints: `GET /api/metrics/overview` and `GET /api/metrics/range?metric=&route=&window=`.
+- [✅] `PrometheusClient` using `httpx.AsyncClient` (`/api/v1/query`, `/api/v1/query_range`).
+- [✅] 4–5 core PromQL queries:
+  - [✅] Throughput (RPS) per route
+  - [✅] P95 / P99 latency per route (`histogram_quantile`)
+  - [✅] 5xx error rate per route
+  - [✅] Circuit-breaker state
+  - [✅] Rate-limit rejections (429s)
+- [✅] Endpoints: `GET /api/metrics/overview` and `GET /api/metrics/range?metric=&route=&window=`.
 
 ### 5.2 Simple detector loop
 - [ ] Background `asyncio` task running every ~15s on FastAPI `lifespan`; one failed check must not kill the loop.

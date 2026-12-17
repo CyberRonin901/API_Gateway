@@ -18,8 +18,12 @@ public class DemoController {
 
     @GetMapping("/data")
     public String getData(){
-//        String data = serviceB_interface.getData();
-//        return "Data from Service A | " + data;
-        return "Data from Service A only.";
+       String data = serviceB_interface.getData();
+       return "Data from Service A | " + data;
+    }
+
+    @GetMapping("/500Error")
+    public String throw500Error(){
+        throw new RuntimeException("500 Error");
     }
 }

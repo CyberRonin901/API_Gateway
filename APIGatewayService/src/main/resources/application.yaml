@@ -49,6 +49,10 @@ management:
       percentiles-histogram:
         spring.cloud.gateway.requests: true
         http.server.requests: true
+      minimum-expected-value:
+        spring.cloud.gateway.requests: 5ms
+      maximum-expected-value:
+        spring.cloud.gateway.requests: 10s
   prometheus:
     metrics:
       export:
