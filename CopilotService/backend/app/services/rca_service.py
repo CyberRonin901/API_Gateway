@@ -4,31 +4,22 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
 
 from app.services.incident_store import IncidentStore
 
 logger = logging.getLogger(__name__)
 
-RCARunner = Callable[[int], Awaitable[None]]
-
-
-async def _default_rca_runner(incident_id: int) -> None:
-    """Placeholder RCA runner until Phase 7 LLM RCA is wired in."""
-    logger.info("RCA task queued for incident %s (LLM RCA not yet wired)", incident_id)
-
 
 class RCAScheduler:
     """Schedules non-blocking RCA tasks and re-queues incomplete ones on startup."""
 
-    def __init__(
-        self,
-        store: IncidentStore | None = None,
-        runner: RCARunner | None = None,
-    ) -> None:
+    def __init__(self, store: IncidentStore | None = None) -> None:
         self._store = store or IncidentStore()
-        self._runner = runner or _default_rca_runner
         self._tasks: dict[int, asyncio.Task[None]] = {}
+
+    async def _run_rca(self, incident_id: int) -> None:
+        """Placeholder RCA runner until Phase 7 LLM RCA is wired in."""
+        logger.info("RCA task queued for incident %s (LLM RCA not yet wired)", incident_id)
 
     def schedule(self, incident_id: int) -> asyncio.Task[None] | None:
         """Schedule RCA for an incident without blocking the caller."""
@@ -38,7 +29,7 @@ class RCAScheduler:
 
         async def _run() -> None:
             try:
-                await self._runner(incident_id)
+                await self._run_rca(incident_id)
             except asyncio.CancelledError:
                 raise
             except Exception:

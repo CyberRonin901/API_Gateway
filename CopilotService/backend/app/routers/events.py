@@ -3,41 +3,32 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 
-from app.services.events import event_bus
+from app.core.sse import format_sse, sse_response
+from app.core.state import get_services
 
 router = APIRouter(prefix="/api", tags=["events"])
-
-
-def _format_sse(event: str, data: dict[str, object]) -> str:
-    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
 @router.get("/events")
 async def stream_events(request: Request) -> StreamingResponse:
     """Stream real-time incident and telemetry alert events over SSE."""
-    detector = getattr(request.app.state, "detector", None)
-    bus = detector.events if detector is not None else event_bus
+    services = get_services(request)
+    detector = services.detector
+    bus = services.events
     queue = bus.subscribe()
 
     async def _generator() -> AsyncIterator[str]:
         try:
-            yield _format_sse(
+            yield format_sse(
                 "connected",
                 {
-                    "telemetry_missing": (
-                        detector.telemetry_missing if detector is not None else False
-                    ),
-                    "reasons": (
-                        detector.telemetry_missing_reasons
-                        if detector is not None
-                        else []
-                    ),
+                    "telemetry_missing": detector.telemetry_missing,
+                    "reasons": detector.telemetry_missing_reasons,
                 },
             )
             while True:
@@ -47,7 +38,7 @@ async def stream_events(request: Request) -> StreamingResponse:
                     item = await asyncio.wait_for(queue.get(), timeout=15.0)
                     if item is None:
                         break
-                    yield _format_sse(
+                    yield format_sse(
                         item.event,
                         {"timestamp": item.timestamp, **item.data},
                     )
@@ -56,12 +47,4 @@ async def stream_events(request: Request) -> StreamingResponse:
         finally:
             bus.unsubscribe(queue)
 
-    return StreamingResponse(
-        _generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
+    return sse_response(_generator())

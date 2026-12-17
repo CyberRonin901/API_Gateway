@@ -4,41 +4,62 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, status
 
 from app.core.config import settings
+from app.core.state import AppServices
 from app.db.database import check_db, init_db
 from app.routers import events as events_router
 from app.routers import incidents as incidents_router
 from app.routers import logs as logs_router
 from app.routers import metrics as metrics_router
 from app.services.detector import IncidentDetector
+from app.services.events import EventBus
+from app.services.incident_store import IncidentStore
 from app.services.logs_service import LogsService
+from app.services.loki import LokiClient
+from app.services.metrics_service import MetricsService
+from app.services.prometheus import PrometheusClient
+from app.services.rca_service import RCAScheduler
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Initialize DB, re-queue incomplete RCA tasks, and run detector loop."""
+    """Initialize DB, wire shared services, re-queue incomplete RCA, and run detector."""
     init_db()
-    detector = IncidentDetector()
-    logs_service = LogsService()
-    app.state.detector = detector
-    app.state.logs_service = logs_service
-    detector_task: asyncio.Task[None] | None = None
-    app.state.detector_task = None
+    prom = PrometheusClient()
+    loki = LokiClient()
+    store = IncidentStore()
+    events = EventBus()
+    rca = RCAScheduler(store=store)
+    metrics = MetricsService(client=prom)
+    logs = LogsService(loki=loki)
+    detector = IncidentDetector(prom=prom, logs=logs, store=store, events=events, rca=rca)
+
+    services = AppServices(
+        prom=prom,
+        loki=loki,
+        store=store,
+        events=events,
+        metrics=metrics,
+        logs=logs,
+        detector=detector,
+    )
+    app.state.services = services
 
     try:
-        await detector.rca.requeue_incomplete()
+        await rca.requeue_incomplete()
         if settings.detector_enabled:
-            detector_task = asyncio.create_task(
+            services.detector_task = asyncio.create_task(
                 detector.run_forever(), name="incident-detector"
             )
-            app.state.detector_task = detector_task
         yield
     finally:
-        logs_service.request_shutdown()
-        if detector_task is not None:
-            detector_task.cancel()
-            await asyncio.gather(detector_task, return_exceptions=True)
-        await logs_service.close()
-        await detector.close()
+        logs.request_shutdown()
+        events.close()
+        if services.detector_task is not None:
+            services.detector_task.cancel()
+            await asyncio.gather(services.detector_task, return_exceptions=True)
+        await rca.shutdown()
+        await prom.close()
+        await loki.close()
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)

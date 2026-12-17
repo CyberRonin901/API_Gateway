@@ -1,6 +1,8 @@
 from pathlib import Path
+
 import psycopg
 from pgvector.psycopg import register_vector
+
 from app.core.config import settings
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]

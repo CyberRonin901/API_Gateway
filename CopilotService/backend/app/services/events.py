@@ -14,9 +14,7 @@ class ServerEvent:
 
     event: str
     data: dict[str, Any]
-    timestamp: str = field(
-        default_factory=lambda: datetime.now(UTC).isoformat()
-    )
+    timestamp: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
 
 
 class EventBus:
@@ -62,6 +60,3 @@ class EventBus:
         """Notify all active SSE subscribers to close promptly on shutdown."""
         for queue in list(self._subscribers):
             self._enqueue(queue, None)
-
-
-event_bus = EventBus()

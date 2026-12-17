@@ -6,17 +6,10 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
-from app.services.events import event_bus
-from app.services.incident_store import IncidentRecord, IncidentStore
+from app.core.state import get_services
+from app.services.incident_store import IncidentRecord, IncidentStatus
 
 router = APIRouter(prefix="/api", tags=["incidents"])
-
-_default_store = IncidentStore()
-
-
-def _get_store(request: Request) -> IncidentStore:
-    detector = getattr(request.app.state, "detector", None)
-    return detector.store if detector is not None else _default_store
 
 
 @router.get("/incidents", response_model=list[IncidentRecord])
@@ -26,21 +19,27 @@ async def list_incidents(
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[IncidentRecord]:
     """List incidents, optionally filtered by OPEN or RESOLVED."""
-    if incident_status is not None and incident_status.upper() not in {
-        "OPEN",
-        "RESOLVED",
-    }:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="status must be OPEN or RESOLVED",
-        )
-    return await _get_store(request).list_incidents(status=incident_status, limit=limit)
+    normalized: IncidentStatus | None = None
+    if incident_status is not None:
+        upper = incident_status.upper()
+        if upper == "OPEN":
+            normalized = "OPEN"
+        elif upper == "RESOLVED":
+            normalized = "RESOLVED"
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="status must be OPEN or RESOLVED",
+            )
+    return await get_services(request).store.list_incidents(
+        status=normalized, limit=limit
+    )
 
 
 @router.get("/incidents/{incident_id}", response_model=IncidentRecord)
 async def get_incident(incident_id: int, request: Request) -> IncidentRecord:
     """Fetch a single incident by ID."""
-    incident = await _get_store(request).get_incident(incident_id)
+    incident = await get_services(request).store.get_incident(incident_id)
     if incident is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -52,37 +51,21 @@ async def get_incident(incident_id: int, request: Request) -> IncidentRecord:
 @router.post("/incidents/{incident_id}/resolve", response_model=IncidentRecord)
 async def resolve_incident(incident_id: int, request: Request) -> IncidentRecord:
     """Manually resolve an OPEN incident (e.g., when route traffic has stopped)."""
-    store = _get_store(request)
-    resolved = await store.resolve_incident(incident_id)
-    if resolved is None:
-        existing = await store.get_incident(incident_id)
-        if existing is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Incident {incident_id} not found",
-            )
-        return existing
-    detector = getattr(request.app.state, "detector", None)
-    if detector is not None:
-        detector.reset_route_streaks(resolved.route)
-    bus = detector.events if detector is not None else event_bus
-    bus.publish("incident.resolved", resolved.model_dump(mode="json"))
-    return resolved
+    incident = await get_services(request).detector.resolve_incident(incident_id)
+    if incident is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Incident {incident_id} not found",
+        )
+    return incident
 
 
 @router.get("/detector/status")
 async def detector_status(request: Request) -> dict[str, Any]:
     """Return current detector health, telemetry-missing alert state, and rule states."""
-    detector = getattr(request.app.state, "detector", None)
-    if detector is None:
-        return {
-            "running": False,
-            "telemetry_missing": False,
-            "telemetry_missing_reasons": [],
-            "last_check_at": None,
-            "routes": {},
-        }
-    task = getattr(request.app.state, "detector_task", None)
+    services = get_services(request)
+    detector = services.detector
+    task = services.detector_task
     return {
         "running": task is not None and not task.done(),
         "telemetry_missing": detector.telemetry_missing,

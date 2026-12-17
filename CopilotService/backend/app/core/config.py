@@ -22,7 +22,6 @@ class Settings(BaseSettings):
     # --- PromQL metric names (Spring Cloud Gateway + Resilience4j defaults) ---
     metric_http_requests_total: str = "spring_cloud_gateway_requests_seconds_count"
     metric_http_requests_seconds_bucket: str = "spring_cloud_gateway_requests_seconds_bucket"
-    metric_http_requests_seconds_count: str = "spring_cloud_gateway_requests_seconds_count"
     metric_circuit_breaker_state: str = "resilience4j_circuitbreaker_state"
     metric_rate_limit_rejected_total: str = "gateway_ratelimit_rejected_total"
 
