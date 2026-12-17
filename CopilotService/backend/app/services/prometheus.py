@@ -14,9 +14,12 @@ class PrometheusClient(TelemetryHttpClient):
     def __init__(self, timeout: float = 10.0) -> None:
         super().__init__(base_url=settings.prometheus_url, name="Prometheus", timeout=timeout)
 
-    async def query(self, promql: str) -> dict[str, Any]:
+    async def query(self, promql: str, time: str | None = None) -> dict[str, Any]:
         """Execute an instant query against /api/v1/query."""
-        return await self._get_json("/api/v1/query", {"query": promql})
+        params: dict[str, str] = {"query": promql}
+        if time is not None:
+            params["time"] = time
+        return await self._get_json("/api/v1/query", params)
 
     async def query_range(
         self,

@@ -159,12 +159,12 @@ Keep the structure flat and simple — no heavy boilerplate.
 
 ### 8.1 Read-only Python tools (5–6 core tools)
 Time-based tools take explicit UTC `start` and `end`, never only "last N minutes".
-- [ ] `get_gateway_overview(start, end)`
-- [ ] `get_latency_percentiles(route, start, end)`
-- [ ] `get_error_rate(route, start, end)`
-- [ ] `get_circuit_breaker_states(start, end)` (state history, not just current state)
-- [ ] `search_logs(start, end, route=None, level=None, limit=50)` (hard cap at 100 lines)
-- [ ] `search_runbooks(query)`
+- [✅] `get_gateway_overview(start, end)`
+- [✅] `get_latency_percentiles(route, start, end)`
+- [✅] `get_error_rate(route, start, end)`
+- [✅] `get_circuit_breaker_states(start, end)` (state history, not just current state)
+- [✅] `search_logs(start, end, route=None, level=None, limit=50)` (hard cap at 100 lines)
+- [✅] `search_runbooks(query)`
 
 ### 8.2 Chat orchestrator (`POST /api/chat`)
 - [ ] System prompt: *"You are an API Gateway ops copilot. Always use tools to check real metrics/logs before answering. Cite exact values and time windows. If data is missing, say 'insufficient evidence'. Recommend fixes from runbooks."*

@@ -63,11 +63,17 @@ _QUERY_TEMPLATES: dict[str, str] = {
     "throughput": (
         'sum(rate({http_total}{{routeId=~"{route}"}}[{window}])) by (routeId)'
     ),
+    "p50_latency": (
+        'histogram_quantile(0.50, sum(rate({http_bucket}{{routeId=~"{route}"}}[{window}])) by (routeId, le))'
+    ),
     "p95_latency": (
         'histogram_quantile(0.95, sum(rate({http_bucket}{{routeId=~"{route}"}}[{window}])) by (routeId, le))'
     ),
     "p99_latency": (
         'histogram_quantile(0.99, sum(rate({http_bucket}{{routeId=~"{route}"}}[{window}])) by (routeId, le))'
+    ),
+    "error_5xx_count": (
+        'sum by (routeId) (increase({http_total}{{routeId=~"{route}",httpStatusCode=~"5.."}}[{window}]))'
     ),
     "error_rate": (
         '(sum by (routeId) (rate({http_total}{{routeId=~"{route}",httpStatusCode=~"5.."}}[{window}])) '
@@ -75,6 +81,7 @@ _QUERY_TEMPLATES: dict[str, str] = {
         '/ sum by (routeId) (rate({http_total}{{routeId=~"{route}"}}[{window}]))'
     ),
     "circuit_breaker": '{cb_state}{{name=~"{breaker}"}} == 1',
+    "circuit_breaker_window": 'max_over_time({cb_state}{{name=~"{breaker}"}}[{window}]) == 1',
     "rate_limit_rejections": (
         'sum by (routeId) (increase({rl_total}{{routeId=~"{route}"}}[{window}]))'
     ),
@@ -113,7 +120,7 @@ def build_promql(
         )
     parse_window(window)
     route_match = validate_route(route) or ".+"
-    if metric == "circuit_breaker":
+    if metric in ("circuit_breaker", "circuit_breaker_window"):
         breaker = (
             ".+"
             if route_match == ".+"
@@ -122,6 +129,7 @@ def build_promql(
         return template.format(
             cb_state=settings.metric_circuit_breaker_state,
             breaker=breaker,
+            window=window,
         )
     return template.format(
         http_total=settings.metric_http_requests_total,
@@ -158,6 +166,24 @@ def parse_route_values(
     return out
 
 
+def breaker_to_routes_map() -> dict[str, list[str]]:
+    """Invert circuit_breaker_route_map from breaker name to gateway route IDs."""
+    mapping: dict[str, list[str]] = {}
+    for route_id, breaker_name in settings.circuit_breaker_route_map.items():
+        mapping.setdefault(breaker_name, []).append(route_id)
+    return mapping
+
+
+def pick_worse_cb_state(current: str | None, candidate: str) -> str:
+    """Return whichever Resilience4j breaker state has higher severity."""
+    normalized = candidate.upper()
+    if current is None or _CB_STATE_PRIORITY.get(normalized, 2) > _CB_STATE_PRIORITY.get(
+        current, 2
+    ):
+        return normalized
+    return current
+
+
 def parse_cb_by_route(results: list[dict[str, Any]]) -> dict[str, str]:
     """Parse active Resilience4j breaker states by priority and map them to routes."""
     by_breaker: dict[str, str] = {}
@@ -170,14 +196,9 @@ def parse_cb_by_route(results: list[dict[str, Any]]) -> dict[str, str]:
         if not (name and state and val == 1.0):
             continue
         key = str(name)
-        normalized = str(state).upper()
-        prev = by_breaker.get(key)
-        if prev is None or _CB_STATE_PRIORITY.get(normalized, 2) > _CB_STATE_PRIORITY.get(prev, 2):
-            by_breaker[key] = normalized
+        by_breaker[key] = pick_worse_cb_state(by_breaker.get(key), str(state))
 
-    breaker_to_routes: dict[str, list[str]] = {}
-    for route_id, breaker_name in settings.circuit_breaker_route_map.items():
-        breaker_to_routes.setdefault(breaker_name, []).append(route_id)
+    breaker_to_routes = breaker_to_routes_map()
 
     by_route: dict[str, str] = {}
     for breaker_name, state in by_breaker.items():
