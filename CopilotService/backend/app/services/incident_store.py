@@ -217,19 +217,91 @@ class IncidentStore:
         incident_id: int,
         rca_status: RCAStatus,
         rca_json: dict[str, Any] | None = None,
-    ) -> None:
+        *,
+        expected_statuses: tuple[RCAStatus, ...] | None = None,
+    ) -> IncidentRecord | None:
         """Update an incident's RCA status and optional structured payload."""
+        where_sql = "WHERE id = %s"
+        params: list[Any] = [
+            rca_status,
+            json.dumps(rca_json) if rca_json is not None else None,
+            incident_id,
+        ]
+        if expected_statuses is not None:
+            where_sql += " AND rca_status = ANY(%s)"
+            params.append(list(expected_statuses))
+
         async with await self._connect() as conn:
-            await conn.execute(
-                """
+            cur = await conn.execute(
+                f"""
                 UPDATE incidents
                 SET rca_status = %s,
                     rca_json = COALESCE(%s::jsonb, rca_json)
-                WHERE id = %s
+                {where_sql}
+                RETURNING *
                 """,
-                (
-                    rca_status,
-                    json.dumps(rca_json) if rca_json is not None else None,
-                    incident_id,
-                ),
+                tuple(params),
             )
+            row = await cur.fetchone()
+            return IncidentRecord.model_validate(row) if row else None
+
+    async def reset_running_rca(self) -> set[int]:
+        """Reset interrupted 'running' RCA rows back to 'pending' and return their IDs."""
+        async with await self._connect() as conn:
+            cur = await conn.execute(
+                """
+                UPDATE incidents
+                SET rca_status = 'pending'
+                WHERE rca_status = 'running'
+                RETURNING id
+                """
+            )
+            rows = await cur.fetchall()
+            return {int(row["id"]) for row in rows}
+
+    async def start_rca(
+        self,
+        incident_id: int,
+        fallback_window_start: datetime,
+        fallback_window_end: datetime,
+    ) -> IncidentRecord | None:
+        """Set rca_status='running' and lock window bounds if not already stored."""
+        async with await self._connect() as conn:
+            cur = await conn.execute(
+                """
+                UPDATE incidents
+                SET rca_status = 'running',
+                    window_start = COALESCE(window_start, %s),
+                    window_end = COALESCE(window_end, %s)
+                WHERE id = %s AND rca_status = 'pending'
+                RETURNING *
+                """,
+                (fallback_window_start, fallback_window_end, incident_id),
+            )
+            row = await cur.fetchone()
+            return IncidentRecord.model_validate(row) if row else None
+
+    async def reset_rca_for_retry(
+        self, incident_id: int
+    ) -> tuple[IncidentRecord | None, bool]:
+        """Reset rca_status='pending' when failed or done; return (record, reset)."""
+        async with await self._connect() as conn:
+            cur = await conn.execute(
+                """
+                UPDATE incidents
+                SET rca_status = 'pending'
+                WHERE id = %s AND rca_status IN ('failed', 'done')
+                RETURNING *
+                """,
+                (incident_id,),
+            )
+            row = await cur.fetchone()
+            if row is not None:
+                return IncidentRecord.model_validate(row), True
+
+            existing_cur = await conn.execute(
+                "SELECT * FROM incidents WHERE id = %s",
+                (incident_id,),
+            )
+            existing = await existing_cur.fetchone()
+            return (IncidentRecord.model_validate(existing), False) if existing else (None, False)

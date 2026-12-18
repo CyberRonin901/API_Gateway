@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from app.services.metrics_service import MetricsService
     from app.services.prometheus import PrometheusClient
     from app.services.rag_service import RagService
+    from app.services.rca_service import RCAScheduler
 
 
 @dataclass
@@ -33,6 +34,7 @@ class AppServices:
     detector: IncidentDetector
     rag: RagService
     chat: ChatService
+    rca: RCAScheduler
     detector_task: asyncio.Task[None] | None = None
 
 

@@ -28,9 +28,15 @@ class Settings(BaseSettings):
     app_timezone: str = ""
 
     # --- Chat orchestrator settings ---
-    chat_max_tool_calls: int = Field(default=6, ge=0)
-    chat_history_limit: int = Field(default=10, ge=0)
+    chat_max_tool_calls: int = Field(default=10, ge=0)
+    chat_history_limit: int = Field(default=20, ge=0)
     chat_timeout_seconds: float = Field(default=90.0, gt=0)
+
+    # --- Incident RCA background task settings ---
+    rca_attach_delay_seconds: float = Field(default=18.0, ge=0)
+    rca_max_tool_calls: int = Field(default=6, ge=0)
+    rca_timeout_seconds: float = Field(default=90.0, gt=0)
+    rca_prefetch_log_limit: int = Field(default=20, ge=1, le=100)
 
     @property
     def resolved_llm_api_key(self) -> str:

@@ -49,7 +49,9 @@ async def lifespan(app: FastAPI):
         detector=detector,
         rag=rag,
         chat=chat,
+        rca=rca,
     )
+    rca.bind_services(services)
     app.state.services = services
 
     try:

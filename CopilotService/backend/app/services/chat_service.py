@@ -5,13 +5,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
-from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic_ai import Agent, ModelSettings, RunContext, UsageLimits
+from pydantic_ai import Agent
 from pydantic_ai.messages import (
     FunctionToolCallEvent,
     FunctionToolResultEvent,
@@ -26,14 +24,16 @@ from pydantic_ai.messages import (
     ToolReturnPart,
     UserPromptPart,
 )
-from pydantic_ai.models.google import GoogleModel
-from pydantic_ai.providers.google import GoogleProvider
-from pydantic_ai.toolsets import FunctionToolset, ToolsetTool, WrapperToolset
 
 from app.core.config import settings
 from app.core.state import AppServices
 from app.services.chat_store import ChatMessageRecord, ChatStorageError, ChatStore
-from app.services.tools import COPILOT_TOOLS, ToolResult
+from app.services.llm import (
+    LLMConfigurationError,
+    build_google_model,
+    prepare_budgeted_run,
+)
+from app.services.tools import ToolResult
 
 logger = logging.getLogger(__name__)
 
@@ -49,38 +49,7 @@ _SYNTHESIS_PROMPT = (
     "'insufficient evidence' for any missing data."
 )
 
-_COPILOT_TOOLSET = FunctionToolset(COPILOT_TOOLS)
-
-
-class ChatConfigurationError(RuntimeError):
-    """Raised when required chat LLM configuration is missing."""
-
-
-@dataclass
-class BudgetedToolset(WrapperToolset[AppServices]):
-    """Enforces a hard per-turn tool execution cap without throwing mid-batch."""
-
-    max_calls: int
-    calls_used: int = 0
-
-    @property
-    def exhausted(self) -> bool:
-        return self.calls_used >= self.max_calls
-
-    async def call_tool(
-        self,
-        name: str,
-        tool_args: dict[str, Any],
-        ctx: RunContext[AppServices],
-        tool: ToolsetTool[AppServices],
-    ) -> Any:
-        if self.calls_used >= self.max_calls:
-            return ToolResult(
-                has_data=False,
-                error="Tool call limit reached. Synthesize answer using evidence already gathered.",
-            )
-        self.calls_used += 1
-        return await self.wrapped.call_tool(name, tool_args, ctx, tool)
+ChatConfigurationError = LLMConfigurationError
 
 
 @lru_cache(maxsize=4)
@@ -186,10 +155,7 @@ class ChatService:
 
     def _get_agent(self) -> Agent[AppServices, str]:
         if self._agent is None:
-            self.ensure_configured()
-            provider = GoogleProvider(api_key=settings.resolved_llm_api_key)
-            model = GoogleModel(settings.resolved_llm_model, provider=provider)
-            self._agent = Agent[AppServices, str](model, deps_type=AppServices)
+            self._agent = Agent[AppServices, str](build_google_model(), deps_type=AppServices)
         return self._agent
 
     async def get_history(self, session_id: str, limit: int = 50) -> list[ChatMessageRecord]:
@@ -215,28 +181,11 @@ class ChatService:
         """Run one chat turn and yield ``(event_name, data)`` SSE pairs."""
         agent = self._get_agent()
         history = _to_model_messages(recent_records)
-        base_instructions = build_chat_instructions()
-        max_calls = settings.chat_max_tool_calls
-
-        budget: BudgetedToolset | None = None
-        toolsets = None
-        model_settings = None
-        instructions: str | Callable[[RunContext[AppServices]], str] = base_instructions
-
-        if max_calls > 0:
-            active_budget = BudgetedToolset(_COPILOT_TOOLSET, max_calls=max_calls)
-            budget = active_budget
-            toolsets = [active_budget]
-            model_settings = (
-                lambda _ctx: ModelSettings(tool_choice="none")
-                if active_budget.exhausted
-                else ModelSettings()
-            )
-            instructions = (
-                lambda _ctx: f"{base_instructions}\n\n{_SYNTHESIS_PROMPT}"
-                if active_budget.exhausted
-                else base_instructions
-            )
+        run_cfg = prepare_budgeted_run(
+            base_instructions=build_chat_instructions(),
+            synthesis_prompt=_SYNTHESIS_PROMPT,
+            max_calls=settings.chat_max_tool_calls,
+        )
 
         async def _disconnected() -> bool:
             return is_disconnected is not None and await is_disconnected()
@@ -251,10 +200,10 @@ class ChatService:
                     message,
                     deps=services,
                     message_history=history,
-                    instructions=instructions,
-                    toolsets=toolsets,
-                    model_settings=model_settings,
-                    usage_limits=UsageLimits(request_limit=max_calls + 4),
+                    instructions=run_cfg.instructions,
+                    toolsets=run_cfg.toolsets,
+                    model_settings=run_cfg.model_settings,
+                    usage_limits=run_cfg.usage_limits,
                 ) as events,
             ):
                 async for event in events:
@@ -315,6 +264,6 @@ class ChatService:
             "done",
             {
                 "session_id": session_id,
-                "tool_calls_used": budget.calls_used if budget is not None else 0,
+                "tool_calls_used": run_cfg.calls_used,
             },
         )

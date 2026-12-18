@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 
 from app.core.state import get_services
 from app.services.incident_store import IncidentRecord, IncidentStatus
+from app.services.rca_service import RCAConflictError
 
 router = APIRouter(prefix="/api", tags=["incidents"])
 
@@ -52,6 +53,24 @@ async def get_incident(incident_id: int, request: Request) -> IncidentRecord:
 async def resolve_incident(incident_id: int, request: Request) -> IncidentRecord:
     """Manually resolve an OPEN incident (e.g., when route traffic has stopped)."""
     incident = await get_services(request).detector.resolve_incident(incident_id)
+    if incident is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Incident {incident_id} not found",
+        )
+    return incident
+
+
+@router.post("/incidents/{incident_id}/rca/retry", response_model=IncidentRecord)
+async def retry_incident_rca(incident_id: int, request: Request) -> IncidentRecord:
+    """Re-run background RCA for a failed or completed incident, reusing its stored window."""
+    try:
+        incident = await get_services(request).rca.retry(incident_id)
+    except RCAConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
     if incident is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

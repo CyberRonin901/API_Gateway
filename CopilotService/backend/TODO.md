@@ -174,20 +174,20 @@ Time-based tools take explicit UTC `start` and `end`, never only "last N minutes
 - [✅] Stream response tokens back to the UI over SSE.
 
 ### 8.3 Incident RCA (background task)
-- [ ] Wait ~15-20s after the incident opens so related rules can attach, then set `rca_status='running'`.
-- [ ] Fix the evidence window once and store it: `window_start` = first breach − 5m, `window_end` = RCA start. Retries reuse it.
-- [ ] Pre-fetch metrics, breaker state and up to 20 error logs for that window deterministically.
-- [ ] Pass the triggered rules, observed values, thresholds, window, pre-fetched data and runbook chunks to the LLM.
-- [ ] Tool loop capped at k calls (config, default 6). At the cap, make one final LLM call with tools disabled.
-- [ ] Request JSON matching a Pydantic `RCAReport` model (`summary`, `severity`, `likely_cause`, `evidence[]`, `recommended_steps[]`); allow "insufficient evidence". Retry once if validation fails.
-- [ ] Put an overall timeout on the run (e.g., 90s). On timeout or error set `rca_status='failed'`; the incident stays visible.
-- [ ] On success save `rca_json`, set `rca_status='done'` and push an `incident.rca_ready` SSE event.
+- [✅] Wait ~15-20s after the incident opens so related rules can attach, then set `rca_status='running'`.
+- [✅] Fix the evidence window once and store it: `window_start` = first breach − 5m, `window_end` = RCA start. Retries reuse it.
+- [✅] Pre-fetch metrics, breaker state and up to 20 error logs for that window deterministically.
+- [✅] Pass the triggered rules, observed values, thresholds, window, pre-fetched data and runbook chunks to the LLM.
+- [✅] Tool loop capped at k calls (config, default 6). At the cap, make one final LLM call with tools disabled.
+- [✅] Request JSON matching a Pydantic `RCAReport` model (`summary`, `severity`, `likely_cause`, `evidence[]`, `recommended_steps[]`); allow "insufficient evidence". Retry once if validation fails.
+- [✅] Put an overall timeout on the run (e.g., 90s). On timeout or error set `rca_status='failed'`; the incident stays visible.
+- [✅] On success save `rca_json`, set `rca_status='done'` and push an `incident.rca_ready` SSE event.
 
 ---
 
 ## 9. Phase 8 — Minimal React dashboard (`CopilotDashboard/`) — M
 
-Stack: Vite + React + TypeScript, Tailwind, Recharts (or simple chart lib), `react-markdown`.
+Stack: Vite + React + Javascript, Tailwind, Recharts (or simple chart lib), `react-markdown`.
 
 - [ ] **Overview section:** 4 summary cards (RPS, Error %, P99, Open Breakers) + 2–3 time-series charts polling `/api/metrics/overview` & `/api/metrics/range`.
 - [ ] **Live Logs panel:** simple scrollable list connected to `/api/logs/stream` with pause/resume and basic route/level filter.
@@ -201,7 +201,7 @@ Stack: Vite + React + TypeScript, Tailwind, Recharts (or simple chart lib), `rea
 - [ ] Keep API keys in `.env` (never committed to git; document in `SAMPLE.env`).
 - [ ] Keep all tools read-only with hard caps (max log lines, max tool calls).
 - [ ] End-to-end smoke test using Service A/B failure endpoints:
-  - [ ] Send steady traffic (at least 20 requests/min) to `/slow?ms=2000` → one incident opens → RCA suggests latency runbook.
+  - [ ] Send steady traffic (at least 20 requests/min) to `/slow?ms=2000` → one incident open 789bs → RCA suggests latency runbook.
   - [ ] Send steady traffic to `/fail` → several rules trip but only **one** incident and one RCA → ask chat *"why is service-a failing?"* → cites real metrics, logs, and runbook fix.
   - [ ] Send a few failing requests (below minimum traffic and log threshold) → no incident.
   - [ ] Stop Alloy during an open incident → "telemetry missing" alert, incident stays `OPEN`.
