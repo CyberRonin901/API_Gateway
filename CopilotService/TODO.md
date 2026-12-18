@@ -189,10 +189,10 @@ Time-based tools take explicit UTC `start` and `end`, never only "last N minutes
 
 Stack: Vite + React + Javascript, Tailwind, Recharts (or simple chart lib), `react-markdown`.
 
-- [] **Overview section:** 4 summary cards (RPS, Error %, P99, Open Breakers) + 2–3 time-series charts polling `/api/metrics/overview` & `/api/metrics/range`.
-- [ ] **Live Logs panel:** simple scrollable list connected to `/api/logs/stream` with pause/resume and basic route/level filter.
-- [ ] **Incidents panel:** list of `OPEN` / `RESOLVED` incidents, click to view the AI RCA report (`summary`, `evidence`, `recommended_steps`), a `pending` / `failed` RCA state, and a Resolve button.
-- [ ] **Copilot Chat drawer/tab:** streaming markdown responses from `POST /api/chat`, plus toast notification when an incident opens.
+- [✅] **Overview section:** 4 summary cards (RPS, Error %, P99, Open Breakers) + 2–3 time-series charts polling `/api/metrics/overview` & `/api/metrics/range`.
+- [✅] **Live Logs panel:** simple scrollable list connected to `/api/logs/stream` with pause/resume and basic route/level filter.
+- [✅] **Incidents panel:** list of `OPEN` / `RESOLVED` incidents, click to view the AI RCA report (`summary`, `evidence`, `recommended_steps`), a `pending` / `failed` RCA state, and a Resolve button.
+- [✅] **Copilot Chat drawer/tab:** streaming markdown responses from `POST /api/chat`, plus toast notification when an incident opens.
 
 ---
 

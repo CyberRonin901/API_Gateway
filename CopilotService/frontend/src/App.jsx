@@ -3,7 +3,7 @@ import { getIncidents, getMetricsOverview } from './api/client.js'
 import ChatDrawer from './components/ChatDrawer.jsx'
 import Header from './components/Header.jsx'
 import IncidentsTab from './components/IncidentsTab.jsx'
-import LiveLogsTab from './components/LiveLogsTab.jsx'
+import LogsTab from './components/LogsTab.jsx'
 import OverviewTab from './components/OverviewTab.jsx'
 import RunbooksTab from './components/RunbooksTab.jsx'
 import TelemetryBanner from './components/TelemetryBanner.jsx'
@@ -120,7 +120,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'logs' && <LiveLogsTab knownRoutes={allKnownRoutes} />}
+        {activeTab === 'logs' && <LogsTab knownRoutes={allKnownRoutes} />}
 
         {activeTab === 'runbooks' && <RunbooksTab />}
       </main>

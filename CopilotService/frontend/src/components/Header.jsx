@@ -12,7 +12,7 @@ import {
 const TABS = [
   { id: 'overview', label: 'Overview', icon: Activity },
   { id: 'incidents', label: 'Incidents', icon: AlertOctagon },
-  { id: 'logs', label: 'Live Logs', icon: ScrollText },
+  { id: 'logs', label: 'Logs', icon: ScrollText },
   { id: 'runbooks', label: 'Runbooks', icon: BookOpen },
 ]
 

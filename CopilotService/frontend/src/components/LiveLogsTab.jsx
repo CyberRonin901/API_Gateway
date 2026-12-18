@@ -1,59 +1,12 @@
-import {
-  ArrowDown,
-  ChevronDown,
-  ChevronRight,
-  Pause,
-  Play,
-  Trash2,
-} from 'lucide-react'
+import { ArrowDown, Pause, Play, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { subscribeLogs } from '../api/sse.js'
+import { logKey } from '../utils/logFormat.js'
+import LogEntryRow from './LogEntryRow.jsx'
 
 const MAX_LOGS = 500
 const LEVELS = ['ALL', 'ERROR', 'WARN', 'INFO', 'DEBUG']
 const STATUS_OPTIONS = ['ALL', '5xx', '4xx', '2xx', 'custom']
-
-function formatMsTime(timestamp) {
-  if (!timestamp) return '--:--:--.---'
-  const date = new Date(timestamp)
-  if (Number.isNaN(date.getTime())) return String(timestamp)
-  const hh = String(date.getHours()).padStart(2, '0')
-  const mm = String(date.getMinutes()).padStart(2, '0')
-  const ss = String(date.getSeconds()).padStart(2, '0')
-  const ms = String(date.getMilliseconds()).padStart(3, '0')
-  return `${hh}:${mm}:${ss}.${ms}`
-}
-
-function logKey(entry) {
-  return `${entry.timestamp_ns || entry.timestamp}-${entry.request_id || ''}-${(entry.raw || '').slice(0, 48)}`
-}
-
-function LevelBadge({ level }) {
-  const upper = String(level || 'INFO').toUpperCase()
-  let classes = 'bg-slate-200 text-slate-700 dark:bg-zinc-800 dark:text-zinc-300'
-  if (upper === 'ERROR' || upper === 'FATAL') {
-    classes = 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-  } else if (upper === 'WARN' || upper === 'WARNING') {
-    classes = 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
-  } else if (upper === 'INFO') {
-    classes = 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-  }
-  return (
-    <span
-      className={`inline-block w-14 shrink-0 rounded px-1.5 py-0.5 text-center font-mono text-[11px] font-semibold ${classes}`}
-    >
-      {upper}
-    </span>
-  )
-}
-
-function statusClass(status) {
-  if (typeof status !== 'number') return 'text-slate-500 dark:text-zinc-400'
-  if (status >= 500) return 'text-rose-600 dark:text-rose-400 font-semibold'
-  if (status >= 400) return 'text-amber-700 dark:text-amber-300 font-semibold'
-  if (status >= 200 && status < 300) return 'text-emerald-600 dark:text-emerald-400'
-  return 'text-slate-600 dark:text-zinc-300'
-}
 
 export default function LiveLogsTab({ knownRoutes = [] }) {
   const [routeFilter, setRouteFilter] = useState('')
@@ -323,87 +276,12 @@ export default function LiveLogsTab({ knownRoutes = [] }) {
             logs.map((entry) => {
               const isExpanded = expandedKey === entry._key
               return (
-                <div key={entry._key} className="bg-white dark:bg-zinc-950">
-                  <button
-                    type="button"
-                    aria-expanded={isExpanded}
-                    onClick={() => setExpandedKey(isExpanded ? null : entry._key)}
-                    className="tap-clean flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-sky-500 dark:hover:bg-zinc-900/70"
-                  >
-                    <span className="shrink-0 text-slate-400">
-                      {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                    </span>
-                    <span className="shrink-0 text-slate-500 tabular-nums dark:text-zinc-400">
-                      {formatMsTime(entry.timestamp)}
-                    </span>
-                    <LevelBadge level={entry.level} />
-                    <span className="w-24 shrink-0 truncate text-sky-700 dark:text-sky-400">
-                      {entry.route || '*'}
-                    </span>
-                    <span className="hidden w-48 shrink-0 truncate text-slate-700 sm:inline dark:text-zinc-300">
-                      {[entry.method, entry.path].filter(Boolean).join(' ') || '—'}
-                    </span>
-                    <span className={`w-10 shrink-0 text-right tabular-nums ${statusClass(entry.status)}`}>
-                      {entry.status ?? '—'}
-                    </span>
-                    <span className="w-16 shrink-0 text-right text-slate-500 tabular-nums dark:text-zinc-400">
-                      {typeof entry.latency_ms === 'number'
-                        ? `${Math.round(entry.latency_ms)}ms`
-                        : '—'}
-                    </span>
-                    <span
-                      title={entry.message || entry.raw}
-                      className="min-w-0 flex-1 truncate text-slate-800 dark:text-zinc-200"
-                    >
-                      {entry.message || entry.event || entry.raw}
-                    </span>
-                  </button>
-
-                  {isExpanded && (
-                    <div className="space-y-2 border-t border-slate-100 bg-slate-50/80 px-8 py-3 dark:border-zinc-900 dark:bg-zinc-900/50">
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                        <div>
-                          <span className="text-[11px] text-slate-500 dark:text-zinc-400">
-                            request_id
-                          </span>
-                          <p className="break-all text-slate-900 dark:text-zinc-100">
-                            {entry.request_id || '—'}
-                          </p>
-                        </div>
-                        <div>
-                          <span className="text-[11px] text-slate-500 dark:text-zinc-400">
-                            event
-                          </span>
-                          <p className="break-all text-slate-900 dark:text-zinc-100">
-                            {entry.event || '—'}
-                          </p>
-                        </div>
-                        <div>
-                          <span className="text-[11px] text-slate-500 dark:text-zinc-400">
-                            logger
-                          </span>
-                          <p className="break-all text-slate-900 dark:text-zinc-100">
-                            {entry.logger || '—'}
-                          </p>
-                        </div>
-                        <div>
-                          <span className="text-[11px] text-slate-500 dark:text-zinc-400">
-                            timestamp_ns
-                          </span>
-                          <p className="break-all tabular-nums text-slate-900 dark:text-zinc-100">
-                            {entry.timestamp_ns || '—'}
-                          </p>
-                        </div>
-                      </div>
-                      <div>
-                        <span className="text-[11px] text-slate-500 dark:text-zinc-400">raw</span>
-                        <pre className="mt-1 overflow-x-auto rounded-lg border border-slate-200 bg-white p-2.5 text-[11px] text-slate-800 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200">
-                          {entry.raw}
-                        </pre>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                <LogEntryRow
+                  key={entry._key}
+                  entry={entry}
+                  isExpanded={isExpanded}
+                  onToggle={() => setExpandedKey(isExpanded ? null : entry._key)}
+                />
               )
             })
           )}

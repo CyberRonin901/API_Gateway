@@ -88,15 +88,28 @@ export function getDetectorStatus() {
   return apiFetch('/api/detector/status')
 }
 
-export function getLogs({ route, level, status, limit = 100, window, direction } = {}) {
+export function getLogs({
+  route,
+  level,
+  status,
+  limit = 100,
+  window,
+  start,
+  end,
+  direction,
+  signal,
+} = {}) {
   return apiFetch('/api/logs', {
+    signal,
     params: {
       route: route || undefined,
       level: level && level !== 'ALL' ? level : undefined,
       status: status && status !== 'ALL' ? status : undefined,
       limit,
-      window,
-      direction,
+      window: window || undefined,
+      start: start || undefined,
+      end: end || undefined,
+      direction: direction || undefined,
     },
   })
 }
