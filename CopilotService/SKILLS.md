@@ -1,7 +1,5 @@
 ## AI Copilot for API Gateway
 
-### Refer to the ./TODO.md for the plan of the project
-
 ##  Things to consider
 - Skip any unit test file creation or checking existing unit tests. All testing of code should be done by you for that chat / request.
 
@@ -19,7 +17,7 @@
 
 - Keep the code simple and easy to understand.
 
-- I am building an MVP so do not try to make it production grade, keep the implementation simple without using any advanced or clever techniques
+- I am building an MVP so do not try to make it production grade, keep the implementation simple without using any advanced or clever techniques or workarounds.
 
 ## Remove AI-generated slop
 
