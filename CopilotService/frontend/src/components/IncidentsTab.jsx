@@ -8,13 +8,33 @@ import {
   Loader2,
   RefreshCw,
   ShieldAlert,
+  X,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
-import { getIncident, resolveIncident } from '../api/client.js'
+import { getIncident, resolveIncident, retryIncidentRca } from '../api/client.js'
 import { formatDateTime } from '../utils/format.js'
 
 const STATUS_FILTERS = ['ALL', 'OPEN', 'RESOLVED']
+const RULE_PLURAL_RULES = new Intl.PluralRules('en')
+
+function formatRuleCount(count) {
+  return RULE_PLURAL_RULES.select(count) === 'one' ? `${count} rule` : `${count} rules`
+}
+
+function isRcaBusy(rcaStatus) {
+  return rcaStatus === 'pending' || rcaStatus === 'running'
+}
+
+function formatRetryError(err) {
+  if (err?.status === 409) {
+    return 'RCA is already queued or running. Wait for it to finish, then try again.'
+  }
+  const detail = err?.message?.trim().replace(/\.$/, '')
+  return detail
+    ? `Unable to retry RCA (${detail}). Try again in a moment.`
+    : 'Unable to retry RCA. Check your connection and try again.'
+}
 
 const RCA_PILL_STYLES = {
   pending: 'bg-slate-200 text-slate-700 dark:bg-zinc-800 dark:text-zinc-300',
@@ -27,7 +47,7 @@ function SeverityBadge({ severity }) {
   const isSev1 = severity === 'SEV1'
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${
         isSev1
           ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
           : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
@@ -43,7 +63,7 @@ function StatusBadge({ status }) {
   const isOpen = status === 'OPEN'
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${
         isOpen
           ? 'bg-rose-600 text-white dark:bg-rose-500/20 dark:text-rose-300'
           : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
@@ -62,12 +82,12 @@ function StatusBadge({ status }) {
 function RcaPill({ rcaStatus }) {
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${
         RCA_PILL_STYLES[rcaStatus] || RCA_PILL_STYLES.pending
       }`}
     >
       {rcaStatus === 'running' && (
-        <Loader2 size={11} aria-hidden="true" className="animate-spin" />
+        <Loader2 size={11} aria-hidden="true" className="shrink-0 animate-spin" />
       )}
       RCA: {rcaStatus}
     </span>
@@ -431,6 +451,10 @@ export default function IncidentsTab({
   incidentSignal,
 }) {
   const [statusFilter, setStatusFilter] = useState('ALL')
+  const [retryingIds, setRetryingIds] = useState(() => new Set())
+  const [retryErrors, setRetryErrors] = useState({})
+  const [retrySignal, setRetrySignal] = useState(0)
+  const [statusAnnouncement, setStatusAnnouncement] = useState('')
 
   const filteredIncidents = useMemo(() => {
     const filtered =
@@ -446,138 +470,245 @@ export default function IncidentsTab({
 
   const showDetailOnMobile = Boolean(selectedIncidentId)
 
+  const clearRetryError = (incidentId) => {
+    setRetryErrors((prev) => {
+      if (!(incidentId in prev)) return prev
+      const next = { ...prev }
+      delete next[incidentId]
+      return next
+    })
+  }
+
+  const handleRetryRca = async (incident) => {
+    const id = incident.id
+    if (retryingIds.has(id) || isRcaBusy(incident.rca_status)) return
+
+    setRetryingIds((prev) => new Set(prev).add(id))
+    clearRetryError(id)
+    setStatusAnnouncement('')
+
+    try {
+      await retryIncidentRca(id)
+      setStatusAnnouncement(`RCA retry queued for incident #${id}.`)
+      setRetrySignal((n) => n + 1)
+      await onRefresh()
+    } catch (err) {
+      setRetryErrors((prev) => ({ ...prev, [id]: formatRetryError(err) }))
+      if (err?.status === 409) {
+        setRetrySignal((n) => n + 1)
+        await onRefresh()
+      }
+    } finally {
+      setRetryingIds((prev) => {
+        const next = new Set(prev)
+        next.delete(id)
+        return next
+      })
+    }
+  }
+
   return (
-    <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-      <section
-        className={`surface-card flex flex-col rounded-xl bg-white md:col-span-5 lg:col-span-4 dark:bg-zinc-900 ${
-          showDetailOnMobile ? 'hidden md:flex' : 'flex'
-        }`}
-      >
-        <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3.5 py-3 dark:border-zinc-800">
-          <div
-            role="group"
-            aria-label="Filter incidents by status"
-            className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-zinc-800 dark:bg-zinc-950"
-          >
-            {STATUS_FILTERS.map((status) => {
-              const active = statusFilter === status
-              return (
-                <button
-                  key={status}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setStatusFilter(status)}
-                  className={`tap-clean rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
-                    active
-                      ? 'bg-slate-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100'
-                  }`}
-                >
-                  {status === 'ALL' ? 'All' : status}
-                </button>
-              )
-            })}
+    <>
+      <p role="status" className="sr-only">
+        {statusAnnouncement}
+      </p>
+
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
+        <section
+          className={`surface-card flex flex-col rounded-xl bg-white md:col-span-5 lg:col-span-4 dark:bg-zinc-900 ${
+            showDetailOnMobile ? 'hidden md:flex' : 'flex'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3.5 py-3 dark:border-zinc-800">
+            <div
+              role="group"
+              aria-label="Filter incidents by status"
+              className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-zinc-800 dark:bg-zinc-950"
+            >
+              {STATUS_FILTERS.map((status) => {
+                const active = statusFilter === status
+                return (
+                  <button
+                    key={status}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setStatusFilter(status)}
+                    className={`tap-clean rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 dark:focus-visible:outline-sky-400 ${
+                      active
+                        ? 'bg-slate-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    {status === 'ALL' ? 'All' : status}
+                  </button>
+                )
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={onRefresh}
+              aria-label="Refresh incidents"
+              className="tap-clean inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 dark:border-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:focus-visible:outline-sky-400"
+            >
+              <RefreshCw
+                size={13}
+                strokeWidth={2}
+                absoluteStrokeWidth
+                aria-hidden="true"
+                className={loading ? 'animate-spin' : ''}
+              />
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={onRefresh}
-            aria-label="Refresh incidents"
-            className="tap-clean inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:border-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800"
-          >
-            <RefreshCw
-              size={13}
-              strokeWidth={2}
-              aria-hidden="true"
-              className={loading ? 'animate-spin' : ''}
-            />
-          </button>
-        </div>
-
-        <div className="max-h-[70vh] flex-1 divide-y divide-slate-100 overflow-y-auto overscroll-contain dark:divide-zinc-800/80">
-          {error ? (
-            <div className="space-y-2 p-4 text-xs text-rose-600 dark:text-rose-400">
-              <p>Failed to load incidents: {error.message}</p>
-              <button
-                type="button"
-                onClick={onRefresh}
-                className="tap-clean rounded-md border border-rose-500/40 px-2.5 py-1 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-500"
+          <div className="max-h-[70vh] flex-1 overflow-y-auto overscroll-contain">
+            {error ? (
+              <div className="space-y-2 p-4 text-xs text-rose-600 dark:text-rose-400">
+                <p>Failed to load incidents: {error.message}</p>
+                <button
+                  type="button"
+                  onClick={onRefresh}
+                  className="tap-clean rounded-md border border-rose-500/40 px-2.5 py-1 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-500"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : loading && filteredIncidents.length === 0 ? (
+              <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-500 dark:text-zinc-400">
+                <Loader2 size={14} aria-hidden="true" className="animate-spin" />
+                Loading incidents...
+              </div>
+            ) : filteredIncidents.length === 0 ? (
+              <div className="px-4 py-12 text-center text-xs text-slate-500 dark:text-zinc-400">
+                No incidents match this filter.
+              </div>
+            ) : (
+              <ul
+                aria-label="Incidents"
+                className="divide-y divide-slate-100 dark:divide-zinc-800/80"
               >
-                Retry
-              </button>
-            </div>
-          ) : loading && filteredIncidents.length === 0 ? (
-            <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-500 dark:text-zinc-400">
-              <Loader2 size={14} aria-hidden="true" className="animate-spin" />
-              Loading incidents...
-            </div>
-          ) : filteredIncidents.length === 0 ? (
-            <div className="px-4 py-12 text-center text-xs text-slate-500 dark:text-zinc-400">
-              No incidents match this filter.
+                {filteredIncidents.map((inc) => {
+                  const selected = inc.id === effectiveSelectedId
+                  const ruleCount = inc.triggered_rules?.length ?? 0
+                  const retrying = retryingIds.has(inc.id)
+                  const retryDisabled = retrying || isRcaBusy(inc.rca_status)
+                  const rowRetryError = retryErrors[inc.id]
+
+                  return (
+                    <li
+                      key={inc.id}
+                      className={`flex flex-col gap-2 border-s-2 px-3.5 py-3 transition-colors duration-150 ease-out ${
+                        selected
+                          ? 'border-s-sky-600 bg-sky-50/90 dark:border-s-sky-400 dark:bg-sky-500/10'
+                          : 'border-s-transparent hover:bg-slate-50 dark:hover:bg-zinc-800/50'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        aria-current={selected ? 'true' : undefined}
+                        onClick={() => onSelectIncident(inc.id)}
+                        className="tap-clean flex w-full min-w-0 flex-col gap-2 rounded-md text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 dark:focus-visible:outline-sky-400"
+                      >
+                        <div className="flex w-full min-w-0 items-center justify-between gap-2">
+                          <span className="min-w-0 truncate font-mono text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                            #{inc.id} · {inc.route}
+                          </span>
+                          <SeverityBadge severity={inc.severity} />
+                        </div>
+
+                        <div className="flex w-full flex-wrap items-center gap-1.5">
+                          <StatusBadge status={inc.status} />
+                          <RcaPill rcaStatus={inc.rca_status} />
+                          <span className="ms-auto text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">
+                            {formatRuleCount(ruleCount)}
+                          </span>
+                        </div>
+                      </button>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">
+                          Opened {formatDateTime(inc.opened_at)}
+                        </span>
+
+                        <button
+                          type="button"
+                          disabled={retryDisabled}
+                          onClick={() => handleRetryRca(inc)}
+                          aria-label={
+                            retrying
+                              ? `Retrying RCA for incident #${inc.id}`
+                              : `Retry RCA for incident #${inc.id}`
+                          }
+                          className="tap-clean inline-flex min-h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-500 bg-white ps-2 pe-2.5 py-1 text-xs font-medium text-slate-700 transition-colors duration-150 ease-out hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 dark:border-zinc-500 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 dark:focus-visible:outline-sky-400"
+                        >
+                          {retrying ? (
+                            <Loader2
+                              size={13}
+                              strokeWidth={2}
+                              absoluteStrokeWidth
+                              aria-hidden="true"
+                              className="shrink-0 animate-spin"
+                            />
+                          ) : (
+                            <RefreshCw
+                              size={13}
+                              strokeWidth={2}
+                              absoluteStrokeWidth
+                              aria-hidden="true"
+                              className="shrink-0"
+                            />
+                          )}
+                          {retrying ? 'Retrying RCA' : 'Retry RCA'}
+                        </button>
+                      </div>
+
+                      {rowRetryError && (
+                        <div
+                          role="alert"
+                          className="flex items-start justify-between gap-2 rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-700 dark:text-rose-300"
+                        >
+                          <span>{rowRetryError}</span>
+                          <button
+                            type="button"
+                            onClick={() => clearRetryError(inc.id)}
+                            aria-label={`Dismiss retry error for incident #${inc.id}`}
+                            className="tap-clean inline-flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-rose-500/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 dark:focus-visible:outline-rose-400"
+                          >
+                            <X size={13} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
+                          </button>
+                        </div>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
+        </section>
+
+        <section
+          className={`surface-card rounded-xl bg-white p-4 sm:p-5 md:col-span-7 lg:col-span-8 dark:bg-zinc-900 ${
+            showDetailOnMobile ? 'block' : 'hidden md:block'
+          }`}
+        >
+          {!effectiveSelectedId ? (
+            <div className="flex min-h-[320px] flex-col items-center justify-center gap-2 text-center text-sm text-slate-500 dark:text-zinc-400">
+              <AlertOctagon size={24} aria-hidden="true" className="text-slate-400 dark:text-zinc-600" />
+              <p>Select an incident to inspect triggered rules and AI RCA.</p>
             </div>
           ) : (
-            filteredIncidents.map((inc) => {
-              const selected = inc.id === effectiveSelectedId
-              const ruleCount = inc.triggered_rules?.length ?? 0
-
-              return (
-                <button
-                  key={inc.id}
-                  type="button"
-                  onClick={() => onSelectIncident(inc.id)}
-                  className={`tap-clean flex w-full flex-col gap-2 px-3.5 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-sky-500 ${
-                    selected
-                      ? 'bg-sky-50/90 dark:bg-sky-500/10'
-                      : 'hover:bg-slate-50 dark:hover:bg-zinc-800/50'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-mono text-sm font-semibold text-slate-900 dark:text-zinc-100">
-                      #{inc.id} · {inc.route}
-                    </span>
-                    <SeverityBadge severity={inc.severity} />
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <StatusBadge status={inc.status} />
-                    <RcaPill rcaStatus={inc.rca_status} />
-                    <span className="ms-auto text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">
-                      {ruleCount} rule{ruleCount === 1 ? '' : 's'}
-                    </span>
-                  </div>
-
-                  <p className="text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">
-                    Opened {formatDateTime(inc.opened_at)}
-                  </p>
-                </button>
-              )
-            })
+            <IncidentDetailPanel
+              key={effectiveSelectedId}
+              incidentId={effectiveSelectedId}
+              fallbackIncident={selectedIncident}
+              incidentSignal={`${incidentSignal}:${retrySignal}`}
+              onBack={() => onSelectIncident(null)}
+              onRefresh={onRefresh}
+              onAskCopilot={onAskCopilot}
+            />
           )}
-        </div>
-      </section>
-
-      <section
-        className={`surface-card rounded-xl bg-white p-4 sm:p-5 md:col-span-7 lg:col-span-8 dark:bg-zinc-900 ${
-          showDetailOnMobile ? 'block' : 'hidden md:block'
-        }`}
-      >
-        {!effectiveSelectedId ? (
-          <div className="flex min-h-[320px] flex-col items-center justify-center gap-2 text-center text-sm text-slate-500 dark:text-zinc-400">
-            <AlertOctagon size={24} aria-hidden="true" className="text-slate-400 dark:text-zinc-600" />
-            <p>Select an incident to inspect triggered rules and AI RCA.</p>
-          </div>
-        ) : (
-          <IncidentDetailPanel
-            key={effectiveSelectedId}
-            incidentId={effectiveSelectedId}
-            fallbackIncident={selectedIncident}
-            incidentSignal={incidentSignal}
-            onBack={() => onSelectIncident(null)}
-            onRefresh={onRefresh}
-            onAskCopilot={onAskCopilot}
-          />
-        )}
-      </section>
-    </div>
+        </section>
+      </div>
+    </>
   )
 }

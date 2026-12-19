@@ -49,8 +49,11 @@ export default function App() {
     for (const inc of incidents) {
       if (inc.route && inc.route !== '*') set.add(inc.route)
     }
+    for (const rule of detectorStatus?.rules || []) {
+      if (rule?.route && rule.route !== '*') set.add(rule.route)
+    }
     return Array.from(set).sort()
-  }, [knownRoutes, incidents])
+  }, [knownRoutes, incidents, detectorStatus])
 
   const handleRoutes = useCallback((nextRoutes) => {
     setKnownRoutes((prev) =>

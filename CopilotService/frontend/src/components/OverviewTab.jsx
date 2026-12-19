@@ -201,16 +201,27 @@ export default function OverviewTab({ isDark, detectorStatus, detectorError, onR
 
   const overview = data?.overview
 
-  useEffect(() => {
-    if (Array.isArray(overview?.routes)) {
-      onRoutes?.(overview.routes)
+  const routes = useMemo(() => {
+    const set = new Set()
+    for (const route of overview?.routes || []) {
+      if (route && route !== '*') set.add(route)
     }
-  }, [overview?.routes, onRoutes])
+    for (const rule of detectorStatus?.rules || []) {
+      if (rule?.route && rule.route !== '*') set.add(rule.route)
+    }
+    for (const range of [data?.throughput, data?.p95, data?.p99, data?.errorRate, data?.rateLimit]) {
+      for (const key of Object.keys(range?.series || {})) {
+        if (key && key !== '*') set.add(key)
+      }
+    }
+    return Array.from(set).sort()
+  }, [overview, detectorStatus, data])
 
-  const routes = useMemo(
-    () => (Array.isArray(overview?.routes) ? [...overview.routes].sort() : []),
-    [overview],
-  )
+  useEffect(() => {
+    if (routes.length > 0) {
+      onRoutes?.(routes)
+    }
+  }, [routes, onRoutes])
 
   const kpis = useMemo(() => {
     const breakerEntries = Object.entries(overview?.circuit_breaker || {})
@@ -347,7 +358,7 @@ export default function OverviewTab({ isDark, detectorStatus, detectorError, onR
         <KpiCard
           label="Throughput (RPS)"
           value={overview ? kpis.rps.toFixed(1) : '—'}
-          subtext={selectedRoute || `${routes.length} active route${routes.length === 1 ? '' : 's'}`}
+          subtext={selectedRoute || `${routes.length} route${routes.length === 1 ? '' : 's'}`}
         />
         <KpiCard
           label="5xx Error Rate"

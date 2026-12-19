@@ -66,6 +66,9 @@ export const getIncident = (incidentId) => apiFetch(`/api/incidents/${incidentId
 export const resolveIncident = (incidentId) =>
   apiFetch(`/api/incidents/${incidentId}/resolve`, { method: 'POST' })
 
+export const retryIncidentRca = (incidentId) =>
+  apiFetch(`/api/incidents/${incidentId}/rca/retry`, { method: 'POST' })
+
 export const getDetectorStatus = () => apiFetch('/api/detector/status')
 
 export const getLogs = ({

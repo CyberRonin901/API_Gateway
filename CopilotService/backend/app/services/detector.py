@@ -20,6 +20,7 @@ from app.services.logs_service import LogsService
 from app.services.metrics_service import (
     build_promql,
     extract_vector,
+    fetch_configured_routes,
     parse_cb_by_route,
     parse_route_values,
     sample_value,
@@ -307,14 +308,16 @@ class IncidentDetector:
         )
 
         if prom_fresh:
-            req_vec, err_vec, p99_vec, cb_vec = await asyncio.gather(
+            req_vec, err_vec, p99_vec, cb_vec, configured_routes = await asyncio.gather(
                 self._query_prom_safe(build_promql("request_count", window=window)),
                 self._query_prom_safe(build_promql("error_rate", window=window)),
                 self._query_prom_safe(build_promql("p99_latency", window=window)),
                 self._query_prom_safe(build_promql("circuit_breaker", window=window)),
+                fetch_configured_routes(self.prom),
             )
         else:
             req_vec = err_vec = p99_vec = cb_vec = None
+            configured_routes = set()
 
         reasons: list[str] = []
         if prom_reason:
@@ -346,7 +349,11 @@ class IncidentDetector:
         )
 
         open_by_route = {inc.route: inc for inc in open_incidents}
-        all_routes = set(open_by_route) | set(settings.circuit_breaker_route_map)
+        all_routes = (
+            set(open_by_route)
+            | set(settings.circuit_breaker_route_map)
+            | configured_routes
+        )
         for mapping in (
             snap.req_counts,
             snap.err_rates,

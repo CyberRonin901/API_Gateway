@@ -370,6 +370,7 @@ async def fetch_gateway_overview(
         "p99_latency",
         "rate_limit_rejections",
         "circuit_breaker_window",
+        "configured_routes_window",
     )
     payloads, error = await _gather_prom_queries(
         {
@@ -387,9 +388,22 @@ async def fetch_gateway_overview(
     p99 = parse_route_values(extract_vector(payloads.get("p99_latency", {})), scale=1000.0)
     rl_rejections = parse_route_values(extract_vector(payloads.get("rate_limit_rejections", {})))
     cb_states = parse_cb_by_route(extract_vector(payloads.get("circuit_breaker_window", {})))
+    configured_routes = parse_route_values(
+        extract_vector(payloads.get("configured_routes_window", {})),
+        default_route=None,
+    )
 
     all_routes = sorted(
-        set().union(req_counts, throughput, error_rates, p95, p99, rl_rejections, cb_states)
+        set().union(
+            req_counts,
+            throughput,
+            error_rates,
+            p95,
+            p99,
+            rl_rejections,
+            cb_states,
+            configured_routes,
+        )
     )
     routes = [
         RouteOverview(

@@ -73,6 +73,8 @@ _QUERY_TEMPLATES: dict[str, str] = {
     "rate_limit_rejections": (
         'sum by (routeId) (increase({rl_total}{{routeId=~"{route}"}}[{window}]))'
     ),
+    "configured_routes": '{route_info}{{routeId=~"{route}"}} == 1',
+    "configured_routes_window": 'max_over_time({route_info}{{routeId=~"{route}"}}[{window}]) == 1',
 }
 
 _PUBLIC_METRICS = (
@@ -122,6 +124,7 @@ def build_promql(
         http_total=settings.metric_http_requests_total,
         http_bucket=settings.metric_http_requests_seconds_bucket,
         rl_total=settings.metric_rate_limit_rejected_total,
+        route_info=settings.metric_route_info,
         route=route_match,
         window=window,
     )
@@ -219,14 +222,55 @@ def _range_values(
     return series
 
 
+async def fetch_configured_routes(
+    client: PrometheusClient,
+    *,
+    lookback_hours: int = 24,
+) -> set[str]:
+    try:
+        payload = await client.query(build_promql("configured_routes"))
+        routes = set(parse_route_values(extract_vector(payload), default_route=None))
+        if routes:
+            return routes
+    except UpstreamTelemetryError as exc:
+        logger.warning("Prometheus configured_routes query failed: %s", exc)
+        return set()
+
+    try:
+        end = datetime.now(UTC)
+        start = end - timedelta(hours=lookback_hours)
+        payload = await client.label_values(
+            "routeId",
+            match=settings.metric_http_requests_total,
+            start=start.isoformat(),
+            end=end.isoformat(),
+        )
+        raw = payload.get("data", [])
+        if isinstance(raw, list):
+            return {str(r).strip() for r in raw if r and str(r).strip() != "*"}
+    except UpstreamTelemetryError as exc:
+        logger.warning("Prometheus routeId label discovery failed: %s", exc)
+    return set()
+
+
 class MetricsService:
     def __init__(self, client: PrometheusClient | None = None) -> None:
         self.client = client or PrometheusClient()
 
     async def overview(self) -> MetricsOverview:
-        outcomes = await asyncio.gather(
+        outcomes_and_routes = await asyncio.gather(
             *(self.client.query(build_promql(m)) for m in _PUBLIC_METRICS),
+            fetch_configured_routes(self.client),
             return_exceptions=True,
+        )
+        outcomes = outcomes_and_routes[:-1]
+        configured_outcome = outcomes_and_routes[-1]
+        if isinstance(configured_outcome, BaseException) and not isinstance(
+            configured_outcome, Exception
+        ):
+            raise configured_outcome
+        configured_routes: set[str] = (
+            configured_outcome if isinstance(configured_outcome, set) else set()
         )
 
         vectors: dict[str, list[dict[str, Any]]] = {}
@@ -263,6 +307,7 @@ class MetricsService:
                 error_rate,
                 rate_limit_rejections,
                 cb_by_route,
+                configured_routes,
             )
         )
 

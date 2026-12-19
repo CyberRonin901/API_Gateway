@@ -25,3 +25,20 @@ class PrometheusClient(TelemetryHttpClient):
             "/api/v1/query_range",
             {"query": promql, "start": start, "end": end, "step": step},
         )
+
+    async def label_values(
+        self,
+        label: str,
+        *,
+        match: str | None = None,
+        start: str | None = None,
+        end: str | None = None,
+    ) -> dict[str, Any]:
+        params: dict[str, str] = {}
+        if match is not None:
+            params["match[]"] = match
+        if start is not None:
+            params["start"] = start
+        if end is not None:
+            params["end"] = end
+        return await self._get_json(f"/api/v1/label/{label}/values", params or None)

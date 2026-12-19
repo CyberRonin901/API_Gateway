@@ -1,7 +1,7 @@
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-_DEFAULT_LLM_MODEL = "gemini-2.5-flash"
+_DEFAULT_LLM_MODEL = "gemini-3.5-flash-lite"
 
 
 class Settings(BaseSettings):
@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     metric_http_requests_seconds_bucket: str = "spring_cloud_gateway_requests_seconds_bucket"
     metric_circuit_breaker_state: str = "resilience4j_circuitbreaker_state"
     metric_rate_limit_rejected_total: str = "gateway_ratelimit_rejected_total"
+    metric_route_info: str = "gateway_route_info"
 
     # Override via env var: CIRCUIT_BREAKER_ROUTE_MAP='{"SERVICE-A":"CIRCUIT-BREAKER"}'
     circuit_breaker_route_map: dict[str, str] = {
