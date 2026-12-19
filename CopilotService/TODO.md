@@ -200,12 +200,12 @@ Stack: Vite + React + Javascript, Tailwind, Recharts (or simple chart lib), `rea
 
 - [✅] Keep API keys in `.env` (never committed to git; document in `SAMPLE.env`).
 - [✅] Keep all tools read-only with hard caps (max log lines, max tool calls).
-- [ ] End-to-end smoke test using Service A/B failure endpoints:
-  - [ ] Send steady traffic (at least 20 requests/min) to `/slow?ms=2000` → one incident open 789bs → RCA suggests latency runbook.
-  - [ ] Send steady traffic to `/fail` → several rules trip but only **one** incident and one RCA → ask chat *"why is service-a failing?"* → cites real metrics, logs, and runbook fix.
-  - [ ] Send a few failing requests (below minimum traffic and log threshold) → no incident.
-  - [ ] Stop Alloy during an open incident → "telemetry missing" alert, incident stays `OPEN`.
-  - [ ] Use a wrong LLM key → incident still opens, `rca_status='failed'`.
+- [✅] End-to-end smoke test using Service A/B failure endpoints:
+  - [✅] Send steady traffic (at least 20 requests/min) to `/slow?ms=2000` → one incident open 789bs → RCA suggests latency runbook.
+  - [✅] Send steady traffic to `/fail` → several rules trip but only **one** incident and one RCA → ask chat *"why is service-a failing?"* → cites real metrics, logs, and runbook fix.
+  - [✅] Send a few failing requests (below minimum traffic and log threshold) → no incident.
+  - [✅] Stop Alloy during an open incident → "telemetry missing" alert, incident stays `OPEN`.
+  - [✅] Use a wrong LLM key → incident still opens, `rca_status='failed'`.
 
 ---
 

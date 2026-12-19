@@ -19,6 +19,10 @@ Built with Spring Boot 4.0.5 and Spring Cloud Gateway (WebFlux), the system leve
 
 ![System Architecture](./Diagrams/gateway_discovery_auth_arch.svg)
 
+This repository also includes an optional, read-only **Ops Copilot Service** (`CopilotService`) that runs off the request path. It reads gateway metrics and logs to detect incidents and generate automated **Root Cause Analysis (RCA)**. See [CopilotService/README.md](./CopilotService/README.md) for details.
+
+![Copilot Architecture](./CopilotService/Diagrams/copilot_architecture.svg)
+
 ## Tech Stack
 
 - **Java**: 25
@@ -146,21 +150,42 @@ The Auth Service serves as the identity provider for the system.
 
 ## Docker Quick Start
 
-To deploy the full infrastructure including Discovery, Auth, Gateway, Redis, and Postgres:
+Prepare the environment file from `example.env` and configure values (such as `JWT_SECRET`):
 
 ```bash
-# Prepare environment
-cp SAMPLE.env .env
+cp example.env .env
+```
 
-# Configure .env
+### Option A — Without Copilot (Core API Gateway Stack)
 
-# Start infrastructure
-docker-compose up --build -d
+```bash
+# Start services
+docker compose up -d --build
+
+# Stop services
+docker compose down
+```
+
+### Option B — With Copilot (Gateway + Ops Copilot RCA Stack)
+
+Configure both the root `.env` (from `example.env`) and `CopilotService/backend/.env` (see [CopilotService/README.md](./CopilotService/README.md)), then run:
+
+```bash
+# Start services
+docker compose --env-file .env --env-file CopilotService/backend/.env -f docker-compose.yml -f CopilotService/backend/docker-compose.copilot.yml up -d --build
+
+# Reload Copilot service only
+docker compose --env-file .env --env-file CopilotService/backend/.env -f docker-compose.yml -f CopilotService/backend/docker-compose.copilot.yml up -d --build --no-deps copilot-service
+
+# Stop services
+docker compose --env-file .env --env-file CopilotService/backend/.env -f docker-compose.yml -f CopilotService/backend/docker-compose.copilot.yml down
 ```
 
 ### Access Points
 - API Gateway: http://localhost:8080
 - Eureka Dashboard: http://localhost:8761
 - Spring Admin Dashboard: http://localhost:9090
-- Postgres: localhost:5432
-- Redis: localhost:6379
+- Prometheus: http://localhost:9091
+- Loki: http://localhost:3100
+- Grafana Alloy: http://localhost:12345
+- Copilot Service (when started with Copilot): `http://localhost:<APP_PORT>` (configured in `CopilotService/backend/.env`)
