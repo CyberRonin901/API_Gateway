@@ -9,11 +9,19 @@ import {
   RefreshCw,
   ShieldAlert,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
-import { formatDateTime, getIncident, resolveIncident } from '../api/client.js'
+import { getIncident, resolveIncident } from '../api/client.js'
+import { formatDateTime } from '../utils/format.js'
 
 const STATUS_FILTERS = ['ALL', 'OPEN', 'RESOLVED']
+
+const RCA_PILL_STYLES = {
+  pending: 'bg-slate-200 text-slate-700 dark:bg-zinc-800 dark:text-zinc-300',
+  running: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
+  done: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+  failed: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+}
 
 function SeverityBadge({ severity }) {
   const isSev1 = severity === 'SEV1'
@@ -25,7 +33,7 @@ function SeverityBadge({ severity }) {
           : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
       }`}
     >
-      <ShieldAlert size={11} strokeWidth={2.2} absoluteStrokeWidth />
+      <ShieldAlert size={11} strokeWidth={2.2} absoluteStrokeWidth aria-hidden="true" />
       {severity}
     </span>
   )
@@ -42,9 +50,9 @@ function StatusBadge({ status }) {
       }`}
     >
       {isOpen ? (
-        <AlertOctagon size={11} strokeWidth={2.2} absoluteStrokeWidth />
+        <AlertOctagon size={11} strokeWidth={2.2} absoluteStrokeWidth aria-hidden="true" />
       ) : (
-        <CheckCircle2 size={11} strokeWidth={2.2} absoluteStrokeWidth />
+        <CheckCircle2 size={11} strokeWidth={2.2} absoluteStrokeWidth aria-hidden="true" />
       )}
       {status}
     </span>
@@ -52,22 +60,38 @@ function StatusBadge({ status }) {
 }
 
 function RcaPill({ rcaStatus }) {
-  const styles = {
-    pending: 'bg-slate-200 text-slate-700 dark:bg-zinc-800 dark:text-zinc-300',
-    running: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
-    done: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
-    failed: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
-  }
-
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-        styles[rcaStatus] || styles.pending
+        RCA_PILL_STYLES[rcaStatus] || RCA_PILL_STYLES.pending
       }`}
     >
-      {rcaStatus === 'running' && <Loader2 size={11} className="animate-spin" />}
+      {rcaStatus === 'running' && (
+        <Loader2 size={11} aria-hidden="true" className="animate-spin" />
+      )}
       RCA: {rcaStatus}
     </span>
+  )
+}
+
+function RcaList({ title, items, ordered = false }) {
+  if (!Array.isArray(items) || items.length === 0) return null
+  const ListTag = ordered ? 'ol' : 'ul'
+  const listStyle = ordered ? 'list-decimal' : 'list-disc'
+
+  return (
+    <div>
+      <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+        {title}
+      </h4>
+      <ListTag className={`${listStyle} space-y-1.5 pl-5 text-sm text-slate-700 dark:text-zinc-300`}>
+        {items.map((item, idx) => (
+          <li key={idx} className="markdown-body">
+            <ReactMarkdown>{typeof item === 'string' ? item : JSON.stringify(item)}</ReactMarkdown>
+          </li>
+        ))}
+      </ListTag>
+    </div>
   )
 }
 
@@ -77,7 +101,7 @@ function RcaSection({ incident }) {
   if (status === 'pending') {
     return (
       <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-300">
-        <Clock size={16} className="shrink-0 text-slate-400" />
+        <Clock size={16} aria-hidden="true" className="shrink-0 text-slate-400" />
         <span>Queued — waiting for evidence window before starting RCA...</span>
       </div>
     )
@@ -86,7 +110,7 @@ function RcaSection({ incident }) {
   if (status === 'running') {
     return (
       <div className="flex items-center gap-2.5 rounded-xl border border-sky-500/30 bg-sky-500/10 p-4 text-sm text-sky-800 dark:text-sky-200">
-        <Loader2 size={16} className="shrink-0 animate-spin" />
+        <Loader2 size={16} aria-hidden="true" className="shrink-0 animate-spin" />
         <span>Analyzing metrics, logs, and runbooks...</span>
       </div>
     )
@@ -97,7 +121,7 @@ function RcaSection({ incident }) {
     return (
       <div className="space-y-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-900 dark:text-amber-200">
         <div className="flex items-center gap-2 font-semibold">
-          <AlertTriangle size={16} strokeWidth={2} absoluteStrokeWidth />
+          <AlertTriangle size={16} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
           <span>AI Root Cause Analysis failed</span>
         </div>
         <p className="text-xs text-amber-800/90 dark:text-amber-200/80">
@@ -115,9 +139,6 @@ function RcaSection({ incident }) {
       </div>
     )
   }
-
-  const evidence = Array.isArray(rca.evidence) ? rca.evidence : []
-  const steps = Array.isArray(rca.recommended_steps) ? rca.recommended_steps : []
 
   return (
     <div className="space-y-4">
@@ -146,84 +167,34 @@ function RcaSection({ incident }) {
         </div>
       )}
 
-      {evidence.length > 0 && (
-        <div>
-          <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
-            Evidence
-          </h4>
-          <ul className="list-disc space-y-1.5 pl-5 text-sm text-slate-700 dark:text-zinc-300">
-            {evidence.map((item, idx) => (
-              <li key={idx} className="markdown-body">
-                <ReactMarkdown>{typeof item === 'string' ? item : JSON.stringify(item)}</ReactMarkdown>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {steps.length > 0 && (
-        <div>
-          <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
-            Recommended Steps
-          </h4>
-          <ol className="list-decimal space-y-1.5 pl-5 text-sm text-slate-700 dark:text-zinc-300">
-            {steps.map((step, idx) => (
-              <li key={idx} className="markdown-body">
-                <ReactMarkdown>{typeof step === 'string' ? step : JSON.stringify(step)}</ReactMarkdown>
-              </li>
-            ))}
-          </ol>
-        </div>
-      )}
+      <RcaList title="Evidence" items={rca.evidence} />
+      <RcaList title="Recommended Steps" items={rca.recommended_steps} ordered />
     </div>
   )
 }
 
-export default function IncidentsTab({
-  incidents,
-  loading,
-  error,
-  selectedIncidentId,
-  onSelectIncident,
+function IncidentDetailPanel({
+  incidentId,
+  fallbackIncident,
+  incidentSignal,
+  onBack,
   onRefresh,
   onAskCopilot,
-  incidentSignal,
 }) {
-  const [statusFilter, setStatusFilter] = useState('ALL')
   const [detail, setDetail] = useState(null)
-  const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
+  const [detailReloadTick, setDetailReloadTick] = useState(0)
+  const [loadedKey, setLoadedKey] = useState('')
   const [confirmResolve, setConfirmResolve] = useState(false)
   const [resolving, setResolving] = useState(false)
   const [resolveError, setResolveError] = useState('')
 
-  const filteredIncidents = useMemo(() => {
-    const list = Array.isArray(incidents) ? incidents : []
-    const filtered =
-      statusFilter === 'ALL' ? list : list.filter((item) => item.status === statusFilter)
-    return [...filtered].sort((a, b) => new Date(b.opened_at) - new Date(a.opened_at))
-  }, [incidents, statusFilter])
-
-  const effectiveSelectedId = selectedIncidentId ?? filteredIncidents[0]?.id ?? null
-
-  const retryDetail = useCallback(async () => {
-    if (!effectiveSelectedId) return
-    setDetailLoading(true)
-    setDetailError('')
-    try {
-      const record = await getIncident(effectiveSelectedId)
-      setDetail(record)
-    } catch (err) {
-      setDetailError(err?.message || 'Failed to load incident details')
-    } finally {
-      setDetailLoading(false)
-    }
-  }, [effectiveSelectedId])
+  const fetchKey = `${incidentId}:${incidentSignal}:${detailReloadTick}`
+  const detailLoading = loadedKey !== fetchKey
 
   useEffect(() => {
-    if (!effectiveSelectedId) return
     let cancelled = false
-    getIncident(effectiveSelectedId)
+    getIncident(incidentId)
       .then((record) => {
         if (cancelled) return
         setDetail(record)
@@ -234,28 +205,32 @@ export default function IncidentsTab({
         setDetailError(err?.message || 'Failed to load incident details')
       })
       .finally(() => {
-        if (!cancelled) setDetailLoading(false)
+        if (!cancelled) setLoadedKey(fetchKey)
       })
     return () => {
       cancelled = true
     }
-  }, [effectiveSelectedId, incidentSignal])
+  }, [incidentId, fetchKey])
 
-  const handleSelectRow = (id) => {
-    setConfirmResolve(false)
-    setResolveError('')
-    setDetailError('')
-    onSelectIncident(id)
+  const activeIncident = detail?.id === incidentId ? detail : fallbackIncident
+
+  if (!activeIncident) {
+    return (
+      <div className="flex min-h-[320px] items-center justify-center gap-2 text-sm text-slate-500 dark:text-zinc-400">
+        {detailError ? (
+          <span>{detailError}</span>
+        ) : (
+          <>
+            <Loader2 size={16} aria-hidden="true" className="animate-spin" />
+            <span>Loading incident #{incidentId}...</span>
+          </>
+        )}
+      </div>
+    )
   }
 
-  const activeIncident = useMemo(() => {
-    if (!effectiveSelectedId) return null
-    if (detail && detail.id === effectiveSelectedId) return detail
-    return filteredIncidents.find((i) => i.id === effectiveSelectedId) || null
-  }, [detail, filteredIncidents, effectiveSelectedId])
-
   const handleResolve = async () => {
-    if (!activeIncident || resolving) return
+    if (resolving) return
     setResolving(true)
     setResolveError('')
     try {
@@ -271,15 +246,205 @@ export default function IncidentsTab({
   }
 
   const handleAskCopilot = () => {
-    if (!activeIncident) return
     const rules = (activeIncident.triggered_rules || []).map((r) => r.rule).join(', ')
-    const prompt = rules
-      ? `Investigate incident #${activeIncident.id} on route ${activeIncident.route} (${activeIncident.severity}, rules: ${rules}). What caused it and what should I do?`
-      : `Investigate incident #${activeIncident.id} on route ${activeIncident.route} (${activeIncident.severity}). What caused it and what should I do?`
-    onAskCopilot(prompt)
+    const ruleClause = rules ? `, rules: ${rules}` : ''
+    onAskCopilot(
+      `Investigate incident #${activeIncident.id} on route ${activeIncident.route} (${activeIncident.severity}${ruleClause}). What caused it and what should I do?`,
+    )
   }
 
-  const showDetailOnMobile = Boolean(selectedIncidentId && activeIncident)
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4 dark:border-zinc-800">
+        <div className="min-w-0 space-y-1.5">
+          <button
+            type="button"
+            onClick={onBack}
+            className="mb-1 inline-flex items-center gap-1 rounded text-xs font-medium text-sky-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 md:hidden dark:text-sky-400"
+          >
+            <ArrowLeft size={14} aria-hidden="true" />
+            Back to incidents
+          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-mono text-lg font-semibold text-slate-900 dark:text-zinc-100">
+              Incident #{activeIncident.id} · {activeIncident.route}
+            </h2>
+            <SeverityBadge severity={activeIncident.severity} />
+            <StatusBadge status={activeIncident.status} />
+            <RcaPill rcaStatus={activeIncident.rca_status} />
+          </div>
+
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 tabular-nums dark:text-zinc-400">
+            <span>Opened: {formatDateTime(activeIncident.opened_at)}</span>
+            {activeIncident.resolved_at && (
+              <span>Resolved: {formatDateTime(activeIncident.resolved_at)}</span>
+            )}
+            {(activeIncident.window_start || activeIncident.window_end) && (
+              <span>
+                Evidence window: {formatDateTime(activeIncident.window_start)} →{' '}
+                {formatDateTime(activeIncident.window_end)}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleAskCopilot}
+            className="tap-clean inline-flex items-center gap-1.5 rounded-lg border border-sky-500/30 bg-sky-500/10 ps-2.5 pe-3 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:text-sky-300"
+          >
+            <Bot size={14} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
+            Ask Copilot
+          </button>
+
+          {activeIncident.status === 'OPEN' &&
+            (confirmResolve ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={resolving}
+                  onClick={handleResolve}
+                  className="tap-clean inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
+                >
+                  {resolving && <Loader2 size={13} aria-hidden="true" className="animate-spin" />}
+                  Confirm Resolve
+                </button>
+                <button
+                  type="button"
+                  disabled={resolving}
+                  onClick={() => setConfirmResolve(false)}
+                  className="tap-clean rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmResolve(true)}
+                className="tap-clean inline-flex items-center gap-1.5 rounded-lg bg-slate-900 ps-2.5 pe-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+              >
+                <CheckCircle2 size={14} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
+                Resolve
+              </button>
+            ))}
+        </div>
+      </div>
+
+      {resolveError && (
+        <div
+          role="alert"
+          className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
+        >
+          {resolveError}
+        </div>
+      )}
+
+      {detailError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200"
+        >
+          <span>Could not refresh incident record: {detailError}</span>
+          <button
+            type="button"
+            onClick={() => setDetailReloadTick((n) => n + 1)}
+            className="rounded font-semibold underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      <div>
+        <div className="mb-2 flex items-center justify-between">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+            Triggered Rules
+          </h3>
+          {detailLoading && (
+            <span className="inline-flex items-center gap-1 text-xs text-slate-400">
+              <Loader2 size={12} aria-hidden="true" className="animate-spin" />
+              Syncing...
+            </span>
+          )}
+        </div>
+
+        {!activeIncident.triggered_rules?.length ? (
+          <p className="text-xs text-slate-500 dark:text-zinc-400">No triggered rules recorded.</p>
+        ) : (
+          <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-zinc-800">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-500 dark:bg-zinc-950 dark:text-zinc-400">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Rule</th>
+                  <th className="px-3 py-2 font-medium">Observed</th>
+                  <th className="px-3 py-2 font-medium">Threshold</th>
+                  <th className="px-3 py-2 font-medium">Detail</th>
+                  <th className="px-3 py-2 font-medium">Triggered At</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-zinc-800">
+                {activeIncident.triggered_rules.map((rule, idx) => (
+                  <tr key={`${rule.rule}-${idx}`}>
+                    <td className="px-3 py-2 font-mono font-medium text-slate-900 dark:text-zinc-100">
+                      {rule.rule}
+                    </td>
+                    <td className="px-3 py-2 font-mono text-rose-600 tabular-nums dark:text-rose-400">
+                      {rule.observed ?? '—'}
+                    </td>
+                    <td className="px-3 py-2 font-mono text-slate-600 tabular-nums dark:text-zinc-300">
+                      {rule.threshold ?? '—'}
+                    </td>
+                    <td className="px-3 py-2 text-slate-600 dark:text-zinc-400">
+                      {rule.detail || '—'}
+                    </td>
+                    <td className="px-3 py-2 whitespace-nowrap text-slate-500 tabular-nums dark:text-zinc-400">
+                      {formatDateTime(rule.triggered_at)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div>
+        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+          AI Root Cause Analysis
+        </h3>
+        <RcaSection incident={activeIncident} />
+      </div>
+    </div>
+  )
+}
+
+export default function IncidentsTab({
+  incidents,
+  loading,
+  error,
+  selectedIncidentId,
+  onSelectIncident,
+  onRefresh,
+  onAskCopilot,
+  incidentSignal,
+}) {
+  const [statusFilter, setStatusFilter] = useState('ALL')
+
+  const filteredIncidents = useMemo(() => {
+    const filtered =
+      statusFilter === 'ALL' ? incidents : incidents.filter((item) => item.status === statusFilter)
+    return [...filtered].sort((a, b) => new Date(b.opened_at) - new Date(a.opened_at))
+  }, [incidents, statusFilter])
+
+  const effectiveSelectedId = selectedIncidentId ?? filteredIncidents[0]?.id ?? null
+  const selectedIncident =
+    filteredIncidents.find((i) => i.id === effectiveSelectedId) ||
+    incidents.find((i) => i.id === effectiveSelectedId) ||
+    null
+
+  const showDetailOnMobile = Boolean(selectedIncidentId)
 
   return (
     <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
@@ -320,7 +485,12 @@ export default function IncidentsTab({
             aria-label="Refresh incidents"
             className="tap-clean inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:border-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800"
           >
-            <RefreshCw size={13} strokeWidth={2} className={loading ? 'animate-spin' : ''} />
+            <RefreshCw
+              size={13}
+              strokeWidth={2}
+              aria-hidden="true"
+              className={loading ? 'animate-spin' : ''}
+            />
           </button>
         </div>
 
@@ -331,14 +501,14 @@ export default function IncidentsTab({
               <button
                 type="button"
                 onClick={onRefresh}
-                className="rounded-md border border-rose-500/40 px-2.5 py-1 font-medium"
+                className="tap-clean rounded-md border border-rose-500/40 px-2.5 py-1 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-500"
               >
                 Retry
               </button>
             </div>
           ) : loading && filteredIncidents.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-500 dark:text-zinc-400">
-              <Loader2 size={14} className="animate-spin" />
+              <Loader2 size={14} aria-hidden="true" className="animate-spin" />
               Loading incidents...
             </div>
           ) : filteredIncidents.length === 0 ? (
@@ -354,7 +524,7 @@ export default function IncidentsTab({
                 <button
                   key={inc.id}
                   type="button"
-                  onClick={() => handleSelectRow(inc.id)}
+                  onClick={() => onSelectIncident(inc.id)}
                   className={`tap-clean flex w-full flex-col gap-2 px-3.5 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-sky-500 ${
                     selected
                       ? 'bg-sky-50/90 dark:bg-sky-500/10'
@@ -391,177 +561,21 @@ export default function IncidentsTab({
           showDetailOnMobile ? 'block' : 'hidden md:block'
         }`}
       >
-        {!activeIncident ? (
+        {!effectiveSelectedId ? (
           <div className="flex min-h-[320px] flex-col items-center justify-center gap-2 text-center text-sm text-slate-500 dark:text-zinc-400">
-            <AlertOctagon size={24} className="text-slate-400 dark:text-zinc-600" />
+            <AlertOctagon size={24} aria-hidden="true" className="text-slate-400 dark:text-zinc-600" />
             <p>Select an incident to inspect triggered rules and AI RCA.</p>
           </div>
         ) : (
-          <div className="space-y-5">
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4 dark:border-zinc-800">
-              <div className="min-w-0 space-y-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleSelectRow(null)}
-                  className="mb-1 inline-flex items-center gap-1 text-xs font-medium text-sky-600 md:hidden dark:text-sky-400"
-                >
-                  <ArrowLeft size={14} />
-                  Back to incidents
-                </button>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="font-mono text-lg font-semibold text-slate-900 dark:text-zinc-100">
-                    Incident #{activeIncident.id} · {activeIncident.route}
-                  </h2>
-                  <SeverityBadge severity={activeIncident.severity} />
-                  <StatusBadge status={activeIncident.status} />
-                  <RcaPill rcaStatus={activeIncident.rca_status} />
-                </div>
-
-                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 tabular-nums dark:text-zinc-400">
-                  <span>Opened: {formatDateTime(activeIncident.opened_at)}</span>
-                  {activeIncident.resolved_at && (
-                    <span>Resolved: {formatDateTime(activeIncident.resolved_at)}</span>
-                  )}
-                  {(activeIncident.window_start || activeIncident.window_end) && (
-                    <span>
-                      Evidence window: {formatDateTime(activeIncident.window_start)} →{' '}
-                      {formatDateTime(activeIncident.window_end)}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleAskCopilot}
-                  className="tap-clean inline-flex items-center gap-1.5 rounded-lg border border-sky-500/30 bg-sky-500/10 ps-2.5 pe-3 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:text-sky-300"
-                >
-                  <Bot size={14} strokeWidth={2} absoluteStrokeWidth />
-                  Ask Copilot
-                </button>
-
-                {activeIncident.status === 'OPEN' &&
-                  (confirmResolve ? (
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={resolving}
-                        onClick={handleResolve}
-                        className="tap-clean inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
-                      >
-                        {resolving && <Loader2 size={13} className="animate-spin" />}
-                        Confirm Resolve
-                      </button>
-                      <button
-                        type="button"
-                        disabled={resolving}
-                        onClick={() => setConfirmResolve(false)}
-                        className="tap-clean rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmResolve(true)}
-                      className="tap-clean inline-flex items-center gap-1.5 rounded-lg bg-slate-900 ps-2.5 pe-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
-                    >
-                      <CheckCircle2 size={14} strokeWidth={2} absoluteStrokeWidth />
-                      Resolve
-                    </button>
-                  ))}
-              </div>
-            </div>
-
-            {resolveError && (
-              <div
-                role="alert"
-                className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
-              >
-                {resolveError}
-              </div>
-            )}
-
-            {detailError && (
-              <div
-                role="alert"
-                className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200"
-              >
-                <span>Could not refresh incident record: {detailError}</span>
-                <button
-                  type="button"
-                  onClick={retryDetail}
-                  className="font-semibold underline"
-                >
-                  Retry
-                </button>
-              </div>
-            )}
-
-            <div>
-              <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
-                  Triggered Rules
-                </h3>
-                {detailLoading && (
-                  <span className="inline-flex items-center gap-1 text-xs text-slate-400">
-                    <Loader2 size={12} className="animate-spin" />
-                    Syncing...
-                  </span>
-                )}
-              </div>
-
-              {!activeIncident.triggered_rules?.length ? (
-                <p className="text-xs text-slate-500 dark:text-zinc-400">
-                  No triggered rules recorded.
-                </p>
-              ) : (
-                <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-zinc-800">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-slate-500 dark:bg-zinc-950 dark:text-zinc-400">
-                      <tr>
-                        <th className="px-3 py-2 font-medium">Rule</th>
-                        <th className="px-3 py-2 font-medium">Observed</th>
-                        <th className="px-3 py-2 font-medium">Threshold</th>
-                        <th className="px-3 py-2 font-medium">Detail</th>
-                        <th className="px-3 py-2 font-medium">Triggered At</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200 dark:divide-zinc-800">
-                      {activeIncident.triggered_rules.map((rule, idx) => (
-                        <tr key={`${rule.rule}-${idx}`}>
-                          <td className="px-3 py-2 font-mono font-medium text-slate-900 dark:text-zinc-100">
-                            {rule.rule}
-                          </td>
-                          <td className="px-3 py-2 font-mono text-rose-600 tabular-nums dark:text-rose-400">
-                            {rule.observed ?? '—'}
-                          </td>
-                          <td className="px-3 py-2 font-mono text-slate-600 tabular-nums dark:text-zinc-300">
-                            {rule.threshold ?? '—'}
-                          </td>
-                          <td className="px-3 py-2 text-slate-600 dark:text-zinc-400">
-                            {rule.detail || '—'}
-                          </td>
-                          <td className="px-3 py-2 whitespace-nowrap text-slate-500 tabular-nums dark:text-zinc-400">
-                            {formatDateTime(rule.triggered_at)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-
-            <div>
-              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
-                AI Root Cause Analysis
-              </h3>
-              <RcaSection incident={activeIncident} />
-            </div>
-          </div>
+          <IncidentDetailPanel
+            key={effectiveSelectedId}
+            incidentId={effectiveSelectedId}
+            fallbackIncident={selectedIncident}
+            incidentSignal={incidentSignal}
+            onBack={() => onSelectIncident(null)}
+            onRefresh={onRefresh}
+            onAskCopilot={onAskCopilot}
+          />
         )}
       </section>
     </div>

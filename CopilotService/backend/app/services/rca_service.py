@@ -1,7 +1,3 @@
-"""Background incident Root Cause Analysis (RCA) runner and scheduler."""
-
-from __future__ import annotations
-
 import asyncio
 import json
 import logging
@@ -70,8 +66,6 @@ _RULE_QUERY_HINTS = {
 
 
 class RCAReport(BaseModel):
-    """Structured Root Cause Analysis report stored in incidents.rca_json."""
-
     summary: str = Field(min_length=1)
     severity: RCASeverity
     likely_cause: str = Field(min_length=1)
@@ -83,16 +77,14 @@ _RCA_OUTPUT_TYPE = PromptedOutput(RCAReport)
 
 
 class RCAConflictError(RuntimeError):
-    """Raised when an RCA retry conflicts with current incident state."""
+    pass
 
 
 class RCAPrefetchError(RuntimeError):
-    """Raised when deterministic telemetry pre-fetch fails."""
+    pass
 
 
 class _PrefetchedEvidence(BaseModel):
-    """Typed deterministic evidence bundle passed to the RCA LLM prompt."""
-
     gateway_overview: GatewayOverviewResult
     latency_percentiles: LatencyPercentilesResult | None = None
     error_rate: ErrorRateResult | None = None
@@ -103,7 +95,6 @@ class _PrefetchedEvidence(BaseModel):
 
 
 def _build_runbook_query(incident: IncidentRecord) -> str:
-    """Build a concise semantic search query from incident route and triggered rules."""
     parts: list[str] = []
     if incident.route and incident.route != "*":
         parts.append(incident.route)
@@ -122,7 +113,6 @@ def _build_rca_prompt(
     end_iso: str,
     prefetched: _PrefetchedEvidence,
 ) -> str:
-    """Format incident context and deterministic pre-fetched evidence for the LLM."""
     rules_payload = [
         r.model_dump(mode="json", exclude_none=True) for r in incident.triggered_rules
     ]
@@ -145,8 +135,6 @@ def _build_rca_prompt(
 
 
 class RCAScheduler:
-    """Schedules non-blocking LLM RCA tasks and re-queues incomplete ones on startup."""
-
     def __init__(
         self,
         store: IncidentStore | None = None,
@@ -159,11 +147,9 @@ class RCAScheduler:
         self._tasks: dict[int, asyncio.Task[None]] = {}
 
     def bind_services(self, services: AppServices) -> None:
-        """Bind the initialized AppServices container after lifespan construction."""
         self._services = services
 
     def is_active(self, incident_id: int) -> bool:
-        """Return True if an RCA background task is currently running for incident_id."""
         task = self._tasks.get(incident_id)
         return task is not None and not task.done()
 
@@ -177,9 +163,8 @@ class RCAScheduler:
         return self._agent
 
     def _publish_incident(self, event: str, incident: IncidentRecord | None) -> None:
-        if self._services is None or incident is None:
-            return
-        self._services.events.publish(event, incident.model_dump(mode="json"))
+        if self._services is not None and incident is not None:
+            self._services.events.publish(event, incident.model_dump(mode="json"))
 
     async def _mark_failed(
         self,
@@ -205,7 +190,6 @@ class RCAScheduler:
         start_iso: str,
         end_iso: str,
     ) -> _PrefetchedEvidence:
-        """Deterministically pre-fetch metrics, breaker history, error logs, and runbooks."""
         clean_route: str | None = None
         if incident.route and incident.route != "*":
             try:
@@ -267,7 +251,7 @@ class RCAScheduler:
             raise RCAPrefetchError("; ".join(telemetry_errors))
 
         if runbooks.chunks:
-            runbooks_note: str | None = None
+            runbooks_note = None
         elif runbooks.error:
             runbooks_note = (
                 "No runbook exists in the knowledge base or could be retrieved "
@@ -295,7 +279,6 @@ class RCAScheduler:
         end_iso: str,
         prefetched: _PrefetchedEvidence,
     ) -> RCAReport:
-        """Run the bounded tool-calling LLM loop and validate RCAReport JSON."""
         prompt = _build_rca_prompt(incident, start_iso, end_iso, prefetched)
         run_cfg = prepare_budgeted_run(
             base_instructions=_BASE_RCA_INSTRUCTIONS,
@@ -305,7 +288,6 @@ class RCAScheduler:
         result = await agent.run(
             prompt,
             deps=services,
-            output_type=_RCA_OUTPUT_TYPE,
             instructions=run_cfg.instructions,
             toolsets=run_cfg.toolsets,
             model_settings=run_cfg.model_settings,
@@ -315,7 +297,6 @@ class RCAScheduler:
         return result.output
 
     async def _run_rca(self, incident_id: int, *, skip_wait: bool = False) -> None:
-        """Execute the full RCA lifecycle for one incident."""
         if self._services is None:
             logger.error("RCA services not bound; failing incident %s", incident_id)
             await self._mark_failed(incident_id)
@@ -324,34 +305,17 @@ class RCAScheduler:
         services = self._services
         try:
             incident = await self._store.get_incident(incident_id)
-            if incident is None:
-                logger.warning("Incident %s disappeared before RCA started", incident_id)
-                return
-            if incident.rca_status != "pending":
-                logger.info(
-                    "Skipping RCA for incident %s with status '%s'",
-                    incident_id,
-                    incident.rca_status,
-                )
+            if incident is None or incident.rca_status != "pending":
                 return
 
             if not skip_wait:
-                remaining = (
-                    settings.rca_attach_delay_seconds
-                    - (datetime.now(UTC) - incident.opened_at).total_seconds()
-                )
+                remaining = settings.rca_attach_delay_seconds - (
+                    datetime.now(UTC) - incident.opened_at
+                ).total_seconds()
                 if remaining > 0:
                     await asyncio.sleep(remaining)
                     incident = await self._store.get_incident(incident_id)
-                    if incident is None:
-                        logger.warning("Incident %s disappeared during RCA wait", incident_id)
-                        return
-                    if incident.rca_status != "pending":
-                        logger.info(
-                            "Skipping RCA for incident %s with status '%s' after wait",
-                            incident_id,
-                            incident.rca_status,
-                        )
+                    if incident is None or incident.rca_status != "pending":
                         return
                 if incident.status != "OPEN":
                     logger.info(
@@ -366,14 +330,10 @@ class RCAScheduler:
             fallback_end = max(now, fallback_start + timedelta(seconds=1))
             started = await self._store.start_rca(incident_id, fallback_start, fallback_end)
             if started is None:
-                logger.warning(
-                    "Incident %s missing or not pending when starting RCA", incident_id
-                )
                 return
             self._publish_incident("incident.updated", started)
 
             agent = self._get_agent()
-
             win_start = started.window_start or fallback_start
             win_end = started.window_end or fallback_end
             if win_end <= win_start:
@@ -394,8 +354,6 @@ class RCAScheduler:
                 expected_statuses=("running",),
             )
             self._publish_incident("incident.rca_ready", updated)
-        except asyncio.CancelledError:
-            raise
         except TimeoutError:
             logger.warning(
                 "RCA timed out after %.1fs for incident %s",
@@ -411,7 +369,6 @@ class RCAScheduler:
             await self._mark_failed(incident_id)
 
     async def retry(self, incident_id: int) -> IncidentRecord | None:
-        """Reset a failed or completed incident to pending and schedule immediate RCA."""
         if self.is_active(incident_id):
             raise RCAConflictError(f"RCA is already active for incident {incident_id}")
 
@@ -430,7 +387,6 @@ class RCAScheduler:
     def schedule(
         self, incident_id: int, *, skip_wait: bool = False
     ) -> asyncio.Task[None] | None:
-        """Schedule RCA for an incident without blocking the caller."""
         if self.is_active(incident_id):
             return None
 
@@ -448,9 +404,7 @@ class RCAScheduler:
         return task
 
     async def requeue_incomplete(self) -> list[int]:
-        """Re-queue any incidents left in 'pending' or 'running' on startup."""
-        was_running = await self._store.reset_running_rca()
-        incidents = await self._store.get_pending_or_running_incidents()
+        incidents, was_running = await self._store.get_incomplete_rca()
         requeued: list[int] = []
         for inc in incidents:
             self.schedule(inc.id, skip_wait=inc.id in was_running)
@@ -460,7 +414,6 @@ class RCAScheduler:
         return requeued
 
     async def shutdown(self) -> None:
-        """Cancel any active RCA tasks on application shutdown."""
         tasks = [t for t in self._tasks.values() if not t.done()]
         for task in tasks:
             task.cancel()

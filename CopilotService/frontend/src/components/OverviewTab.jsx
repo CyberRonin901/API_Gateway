@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   XOctagon,
 } from 'lucide-react'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   CartesianGrid,
   Legend,
@@ -22,135 +22,63 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import {
-  formatTime,
-  getMetricsOverview,
-  getMetricsRange,
-  isFractionalErrorRate,
-  toErrorRatePercent,
-} from '../api/client.js'
+import { getMetricsOverview, getMetricsRange } from '../api/client.js'
 import { usePolling } from '../hooks/usePolling.js'
+import { formatTime } from '../utils/format.js'
+import {
+  buildLatencyChart,
+  buildSingleMetricChart,
+  computeOverviewErrorPercent,
+  isFractionalErrorRate,
+  maxSelected,
+  sumSelected,
+  toErrorRatePercent,
+} from '../utils/metrics.js'
 
 const WINDOWS = ['5m', '15m', '1h', '6h']
-const SERIES_COLORS = ['#0ea5e9', '#f59e0b', '#10b981', '#f43f5e', '#8b5cf6', '#06b6d4']
 
-function sumSelected(map, selectedRoute) {
-  if (!map || typeof map !== 'object') return 0
-  if (selectedRoute) {
-    const val = map[selectedRoute]
-    return typeof val === 'number' && Number.isFinite(val) ? val : 0
-  }
-  return Object.values(map).reduce(
-    (acc, val) => (typeof val === 'number' && Number.isFinite(val) ? acc + val : acc),
-    0,
+const BREAKER_CONFIG = {
+  OPEN: {
+    Icon: XOctagon,
+    classes: 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+  },
+  HALF_OPEN: {
+    Icon: AlertCircle,
+    classes: 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300',
+  },
+  DEFAULT: {
+    Icon: CheckCircle2,
+    classes: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+  },
+}
+
+const RULE_CONFIG = {
+  breach: {
+    Icon: XOctagon,
+    label: 'breach',
+    classes: 'bg-rose-500/15 font-semibold text-rose-700 dark:text-rose-300',
+  },
+  healthy: {
+    Icon: CheckCircle2,
+    label: 'healthy',
+    classes: 'bg-emerald-500/15 font-semibold text-emerald-700 dark:text-emerald-300',
+  },
+  default: {
+    Icon: Clock,
+    classes: 'bg-slate-200 font-medium text-slate-700 dark:bg-zinc-800 dark:text-zinc-300',
+  },
+}
+
+function KpiCard({ label, value, valueClass = 'text-slate-900 dark:text-zinc-100', subtext }) {
+  return (
+    <div className="surface-card rounded-xl bg-white p-4 dark:bg-zinc-900">
+      <p className="text-xs font-medium text-slate-500 dark:text-zinc-400">{label}</p>
+      <p className={`mt-1.5 text-2xl font-semibold tracking-tight tabular-nums ${valueClass}`}>
+        {value}
+      </p>
+      <p className="mt-1 text-xs text-slate-500 tabular-nums dark:text-zinc-400">{subtext}</p>
+    </div>
   )
-}
-
-function maxSelected(map, selectedRoute) {
-  if (!map || typeof map !== 'object') return 0
-  if (selectedRoute) {
-    const val = map[selectedRoute]
-    return typeof val === 'number' && Number.isFinite(val) ? val : 0
-  }
-  const nums = Object.values(map).filter((v) => typeof v === 'number' && Number.isFinite(v))
-  return nums.length > 0 ? Math.max(...nums) : 0
-}
-
-function computeOverviewErrorPercent(overview, selectedRoute) {
-  const errMap = overview?.error_rate
-  if (!errMap || typeof errMap !== 'object') return 0
-  const allValues = Object.values(errMap)
-  const fractional = isFractionalErrorRate(allValues)
-
-  if (selectedRoute) {
-    return toErrorRatePercent(errMap[selectedRoute] ?? 0, fractional)
-  }
-
-  const entries = Object.entries(errMap).filter(
-    ([, val]) => typeof val === 'number' && Number.isFinite(val),
-  )
-  if (entries.length === 0) return 0
-
-  const throughputMap = overview?.throughput || {}
-  let weightedSum = 0
-  let totalWeight = 0
-  for (const [route, val] of entries) {
-    const weight =
-      typeof throughputMap[route] === 'number' && throughputMap[route] > 0
-        ? throughputMap[route]
-        : 0
-    weightedSum += toErrorRatePercent(val, fractional) * weight
-    totalWeight += weight
-  }
-
-  if (totalWeight > 0) return weightedSum / totalWeight
-  const simpleSum = entries.reduce(
-    (acc, [, val]) => acc + toErrorRatePercent(val, fractional),
-    0,
-  )
-  return simpleSum / entries.length
-}
-
-function buildSingleMetricSeries(rangeResponse, { transformValue } = {}) {
-  const seriesMap = rangeResponse?.series
-  if (!seriesMap || typeof seriesMap !== 'object') return { data: [], keys: [] }
-
-  const keys = Object.keys(seriesMap).sort()
-  if (keys.length === 0) return { data: [], keys: [] }
-
-  const byTs = new Map()
-  for (const key of keys) {
-    const points = Array.isArray(seriesMap[key]) ? seriesMap[key] : []
-    for (const pt of points) {
-      const ts = pt.timestamp
-      if (!byTs.has(ts)) {
-        byTs.set(ts, { ts, label: formatTime(ts) })
-      }
-      const val = transformValue ? transformValue(pt.value) : pt.value
-      byTs.get(ts)[key] = typeof val === 'number' && Number.isFinite(val) ? Number(val.toFixed(3)) : null
-    }
-  }
-
-  const data = Array.from(byTs.values()).sort((a, b) => new Date(a.ts) - new Date(b.ts))
-  return { data, keys }
-}
-
-function buildLatencySeries(p95Response, p99Response) {
-  const p95Series = p95Response?.series || {}
-  const p99Series = p99Response?.series || {}
-  const routes = Array.from(new Set([...Object.keys(p95Series), ...Object.keys(p99Series)])).sort()
-  if (routes.length === 0) return { data: [], lines: [] }
-
-  const byTs = new Map()
-  const addMetric = (seriesObj, suffix) => {
-    for (const route of routes) {
-      const points = Array.isArray(seriesObj[route]) ? seriesObj[route] : []
-      const dataKey = `${route} (${suffix})`
-      for (const pt of points) {
-        const ts = pt.timestamp
-        if (!byTs.has(ts)) {
-          byTs.set(ts, { ts, label: formatTime(ts) })
-        }
-        byTs.get(ts)[dataKey] =
-          typeof pt.value === 'number' && Number.isFinite(pt.value)
-            ? Number(pt.value.toFixed(2))
-            : null
-      }
-    }
-  }
-
-  addMetric(p99Series, 'P99')
-  addMetric(p95Series, 'P95')
-
-  const lines = []
-  routes.forEach((route, idx) => {
-    const color = SERIES_COLORS[idx % SERIES_COLORS.length]
-    lines.push({ dataKey: `${route} (P99)`, color, dashed: false })
-    lines.push({ dataKey: `${route} (P95)`, color, dashed: true })
-  })
-
-  const data = Array.from(byTs.values()).sort((a, b) => new Date(a.ts) - new Date(b.ts))
-  return { data, lines }
 }
 
 function ChartCard({ title, unit, loading, data, lines, isDark }) {
@@ -219,27 +147,10 @@ function ChartCard({ title, unit, loading, data, lines, isDark }) {
 
 function BreakerBadge({ name, state }) {
   const upper = String(state || 'UNKNOWN').toUpperCase()
-  if (upper === 'OPEN') {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-700 dark:text-rose-300">
-        <XOctagon size={13} strokeWidth={2} absoluteStrokeWidth />
-        <span className="font-mono">{name}</span>
-        <span className="font-semibold">OPEN</span>
-      </span>
-    )
-  }
-  if (upper === 'HALF_OPEN') {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-800 dark:text-amber-300">
-        <AlertCircle size={13} strokeWidth={2} absoluteStrokeWidth />
-        <span className="font-mono">{name}</span>
-        <span className="font-semibold">HALF_OPEN</span>
-      </span>
-    )
-  }
+  const { Icon, classes } = BREAKER_CONFIG[upper] || BREAKER_CONFIG.DEFAULT
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-      <CheckCircle2 size={13} strokeWidth={2} absoluteStrokeWidth />
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${classes}`}>
+      <Icon size={13} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
       <span className="font-mono">{name}</span>
       <span className="font-semibold">{upper}</span>
     </span>
@@ -248,44 +159,36 @@ function BreakerBadge({ name, state }) {
 
 function RuleStateBadge({ state }) {
   const lower = String(state || 'unknown').toLowerCase()
-  if (lower === 'breach' || lower === 'tripped' || lower === 'open') {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-xs font-semibold text-rose-700 dark:text-rose-300">
-        <XOctagon size={12} strokeWidth={2} absoluteStrokeWidth />
-        breach
-      </span>
-    )
-  }
-  if (lower === 'healthy' || lower === 'ok' || lower === 'closed') {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-        <CheckCircle2 size={12} strokeWidth={2} absoluteStrokeWidth />
-        healthy
-      </span>
-    )
-  }
+  const key =
+    lower === 'breach' || lower === 'tripped' || lower === 'open'
+      ? 'breach'
+      : lower === 'healthy' || lower === 'ok' || lower === 'closed'
+        ? 'healthy'
+        : 'default'
+  const { Icon, label, classes } = RULE_CONFIG[key]
+
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-zinc-800 dark:text-zinc-300">
-      <Clock size={12} strokeWidth={2} absoluteStrokeWidth />
-      {lower}
+    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs ${classes}`}>
+      <Icon size={12} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
+      {label || lower}
     </span>
   )
 }
 
-export default function OverviewTab({ isDark, detectorStatus, detectorError }) {
+export default function OverviewTab({ isDark, detectorStatus, detectorError, onRoutes }) {
   const [selectedRoute, setSelectedRoute] = useState('')
   const [windowVal, setWindowVal] = useState('15m')
   const [panelOpen, setPanelOpen] = useState(true)
 
   const fetchAllMetrics = useCallback(async () => {
-    const routeArg = selectedRoute || undefined
+    const route = selectedRoute || undefined
     const [overview, throughput, p95, p99, errorRate, rateLimit] = await Promise.all([
       getMetricsOverview(),
-      getMetricsRange({ metric: 'throughput', route: routeArg, window: windowVal }),
-      getMetricsRange({ metric: 'p95_latency', route: routeArg, window: windowVal }),
-      getMetricsRange({ metric: 'p99_latency', route: routeArg, window: windowVal }),
-      getMetricsRange({ metric: 'error_rate', route: routeArg, window: windowVal }),
-      getMetricsRange({ metric: 'rate_limit_rejections', route: routeArg, window: windowVal }),
+      getMetricsRange({ metric: 'throughput', route, window: windowVal }),
+      getMetricsRange({ metric: 'p95_latency', route, window: windowVal }),
+      getMetricsRange({ metric: 'p99_latency', route, window: windowVal }),
+      getMetricsRange({ metric: 'error_rate', route, window: windowVal }),
+      getMetricsRange({ metric: 'rate_limit_rejections', route, window: windowVal }),
     ])
     return { overview, throughput, p95, p99, errorRate, rateLimit }
   }, [selectedRoute, windowVal])
@@ -293,65 +196,51 @@ export default function OverviewTab({ isDark, detectorStatus, detectorError }) {
   const { data, error, loading, lastUpdated, refresh } = usePolling(
     fetchAllMetrics,
     10000,
-    [selectedRoute, windowVal],
+    `${selectedRoute}|${windowVal}`,
   )
 
   const overview = data?.overview
-  const routes = useMemo(() => {
-    const list = Array.isArray(overview?.routes) ? [...overview.routes] : []
-    return list.sort()
-  }, [overview])
+
+  useEffect(() => {
+    if (Array.isArray(overview?.routes)) {
+      onRoutes?.(overview.routes)
+    }
+  }, [overview?.routes, onRoutes])
+
+  const routes = useMemo(
+    () => (Array.isArray(overview?.routes) ? [...overview.routes].sort() : []),
+    [overview],
+  )
 
   const kpis = useMemo(() => {
-    const rps = sumSelected(overview?.throughput, selectedRoute)
-    const errPct = computeOverviewErrorPercent(overview, selectedRoute)
-    const p99 = maxSelected(overview?.p99_latency_ms, selectedRoute)
-    const p95 = maxSelected(overview?.p95_latency_ms, selectedRoute)
-    const breakers = overview?.circuit_breaker || {}
-    const breakerEntries = Object.entries(breakers)
-    const openBreakers = breakerEntries.filter(
-      ([, state]) => String(state).toUpperCase() === 'OPEN',
-    ).length
-    const rateLimits = sumSelected(overview?.rate_limit_rejections, selectedRoute)
-
+    const breakerEntries = Object.entries(overview?.circuit_breaker || {})
     return {
-      rps,
-      errPct,
-      p99,
-      p95,
-      openBreakers,
+      rps: sumSelected(overview?.throughput, selectedRoute),
+      errPct: computeOverviewErrorPercent(overview, selectedRoute),
+      p99: maxSelected(overview?.p99_latency_ms, selectedRoute),
+      p95: maxSelected(overview?.p95_latency_ms, selectedRoute),
+      openBreakers: breakerEntries.filter(([, s]) => String(s).toUpperCase() === 'OPEN').length,
       totalBreakers: breakerEntries.length,
       breakerEntries,
-      rateLimits,
+      rateLimits: sumSelected(overview?.rate_limit_rejections, selectedRoute),
     }
   }, [overview, selectedRoute])
 
   const charts = useMemo(() => {
-    const throughputChart = buildSingleMetricSeries(data?.throughput)
-    const latencyChart = buildLatencySeries(data?.p95, data?.p99)
-
     const rawErrorSeries = data?.errorRate?.series || {}
-    const allErrNums = Object.values(rawErrorSeries)
-      .flat()
-      .map((pt) => pt?.value)
-    const errFractional = isFractionalErrorRate(allErrNums)
-    const errorChart = buildSingleMetricSeries(data?.errorRate, {
-      transformValue: (v) => toErrorRatePercent(v, errFractional),
-    })
-
-    const rateLimitChart = buildSingleMetricSeries(data?.rateLimit)
-
-    const toLines = (keys) =>
-      keys.map((key, idx) => ({
-        dataKey: key,
-        color: SERIES_COLORS[idx % SERIES_COLORS.length],
-      }))
+    const errFractional = isFractionalErrorRate(
+      Object.values(rawErrorSeries)
+        .flat()
+        .map((pt) => pt?.value),
+    )
 
     return {
-      throughput: { data: throughputChart.data, lines: toLines(throughputChart.keys) },
-      latency: latencyChart,
-      errorRate: { data: errorChart.data, lines: toLines(errorChart.keys) },
-      rateLimit: { data: rateLimitChart.data, lines: toLines(rateLimitChart.keys) },
+      throughput: buildSingleMetricChart(data?.throughput),
+      latency: buildLatencyChart(data?.p95, data?.p99),
+      errorRate: buildSingleMetricChart(data?.errorRate, {
+        transformValue: (v) => toErrorRatePercent(v, errFractional),
+      }),
+      rateLimit: buildSingleMetricChart(data?.rateLimit),
     }
   }, [data])
 
@@ -366,7 +255,7 @@ export default function OverviewTab({ isDark, detectorStatus, detectorError }) {
             <select
               value={selectedRoute}
               onChange={(e) => setSelectedRoute(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-sky-500 focus:outline-none dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-sky-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
             >
               <option value="">All routes</option>
               {routes.map((route) => (
@@ -407,7 +296,7 @@ export default function OverviewTab({ isDark, detectorStatus, detectorError }) {
               title={partialErrors.map((e) => `${e.metric}: ${e.error}`).join('\n')}
               className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-800 dark:text-amber-300"
             >
-              <AlertTriangle size={13} strokeWidth={2} absoluteStrokeWidth />
+              <AlertTriangle size={13} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
               Partial query errors: {partialErrors.map((e) => e.metric).join(', ')}
             </span>
           )}
@@ -427,6 +316,7 @@ export default function OverviewTab({ isDark, detectorStatus, detectorError }) {
               size={13}
               strokeWidth={2}
               absoluteStrokeWidth
+              aria-hidden="true"
               className={loading ? 'animate-spin' : ''}
             />
             Refresh
@@ -440,13 +330,13 @@ export default function OverviewTab({ isDark, detectorStatus, detectorError }) {
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-800 dark:text-rose-200"
         >
           <div className="flex items-center gap-2">
-            <AlertTriangle size={16} strokeWidth={2} absoluteStrokeWidth />
+            <AlertTriangle size={16} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
             <span>Failed to load gateway metrics: {error.message}</span>
           </div>
           <button
             type="button"
             onClick={refresh}
-            className="rounded-md border border-rose-500/40 bg-white/80 px-2.5 py-1 text-xs font-medium text-rose-900 hover:bg-white dark:bg-zinc-900 dark:text-rose-100"
+            className="tap-clean rounded-md border border-rose-500/40 bg-white/80 px-2.5 py-1 text-xs font-medium text-rose-900 hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-500 dark:bg-zinc-900 dark:text-rose-100"
           >
             Retry
           </button>
@@ -454,71 +344,46 @@ export default function OverviewTab({ isDark, detectorStatus, detectorError }) {
       )}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        <div className="surface-card rounded-xl bg-white p-4 dark:bg-zinc-900">
-          <p className="text-xs font-medium text-slate-500 dark:text-zinc-400">Throughput (RPS)</p>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-slate-900 tabular-nums dark:text-zinc-100">
-            {overview ? kpis.rps.toFixed(1) : '—'}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
-            {selectedRoute || `${routes.length} active route${routes.length === 1 ? '' : 's'}`}
-          </p>
-        </div>
-
-        <div className="surface-card rounded-xl bg-white p-4 dark:bg-zinc-900">
-          <p className="text-xs font-medium text-slate-500 dark:text-zinc-400">5xx Error Rate</p>
-          <p
-            className={`mt-1.5 text-2xl font-semibold tracking-tight tabular-nums ${
-              kpis.errPct >= 5
-                ? 'text-rose-600 dark:text-rose-400'
-                : 'text-slate-900 dark:text-zinc-100'
-            }`}
-          >
-            {overview ? `${kpis.errPct.toFixed(2)}%` : '—'}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">Threshold 5.00%</p>
-        </div>
-
-        <div className="surface-card rounded-xl bg-white p-4 dark:bg-zinc-900">
-          <p className="text-xs font-medium text-slate-500 dark:text-zinc-400">P99 Latency</p>
-          <p
-            className={`mt-1.5 text-2xl font-semibold tracking-tight tabular-nums ${
-              kpis.p99 >= 1000
-                ? 'text-rose-600 dark:text-rose-400'
-                : 'text-slate-900 dark:text-zinc-100'
-            }`}
-          >
-            {overview ? `${Math.round(kpis.p99)} ms` : '—'}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 tabular-nums dark:text-zinc-400">
-            P95: {overview ? `${Math.round(kpis.p95)} ms` : '—'}
-          </p>
-        </div>
-
-        <div className="surface-card rounded-xl bg-white p-4 dark:bg-zinc-900">
-          <p className="text-xs font-medium text-slate-500 dark:text-zinc-400">Open Breakers</p>
-          <p
-            className={`mt-1.5 text-2xl font-semibold tracking-tight tabular-nums ${
-              kpis.openBreakers > 0
-                ? 'text-rose-600 dark:text-rose-400'
-                : 'text-emerald-600 dark:text-emerald-400'
-            }`}
-          >
-            {overview ? `${kpis.openBreakers} / ${kpis.totalBreakers}` : '—'}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
-            {kpis.openBreakers > 0 ? 'Circuit tripped' : 'All breakers closed'}
-          </p>
-        </div>
-
-        <div className="surface-card rounded-xl bg-white p-4 dark:bg-zinc-900">
-          <p className="text-xs font-medium text-slate-500 dark:text-zinc-400">
-            Rate-Limit 429s
-          </p>
-          <p className="mt-1.5 text-2xl font-semibold tracking-tight text-slate-900 tabular-nums dark:text-zinc-100">
-            {overview ? Math.round(kpis.rateLimits) : '—'}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">Rejections in snapshot</p>
-        </div>
+        <KpiCard
+          label="Throughput (RPS)"
+          value={overview ? kpis.rps.toFixed(1) : '—'}
+          subtext={selectedRoute || `${routes.length} active route${routes.length === 1 ? '' : 's'}`}
+        />
+        <KpiCard
+          label="5xx Error Rate"
+          value={overview ? `${kpis.errPct.toFixed(2)}%` : '—'}
+          valueClass={
+            kpis.errPct >= 5
+              ? 'text-rose-600 dark:text-rose-400'
+              : 'text-slate-900 dark:text-zinc-100'
+          }
+          subtext="Threshold 5.00%"
+        />
+        <KpiCard
+          label="P99 Latency"
+          value={overview ? `${Math.round(kpis.p99)} ms` : '—'}
+          valueClass={
+            kpis.p99 >= 1000
+              ? 'text-rose-600 dark:text-rose-400'
+              : 'text-slate-900 dark:text-zinc-100'
+          }
+          subtext={`P95: ${overview ? `${Math.round(kpis.p95)} ms` : '—'}`}
+        />
+        <KpiCard
+          label="Open Breakers"
+          value={overview ? `${kpis.openBreakers} / ${kpis.totalBreakers}` : '—'}
+          valueClass={
+            kpis.openBreakers > 0
+              ? 'text-rose-600 dark:text-rose-400'
+              : 'text-emerald-600 dark:text-emerald-400'
+          }
+          subtext={kpis.openBreakers > 0 ? 'Circuit tripped' : 'All breakers closed'}
+        />
+        <KpiCard
+          label="Rate-Limit 429s"
+          value={overview ? Math.round(kpis.rateLimits) : '—'}
+          subtext="Rejections in snapshot"
+        />
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -564,7 +429,13 @@ export default function OverviewTab({ isDark, detectorStatus, detectorError }) {
           className="tap-clean flex w-full items-center justify-between gap-3 px-4 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
         >
           <div className="flex flex-wrap items-center gap-2.5">
-            <Activity size={16} strokeWidth={2} absoluteStrokeWidth className="text-sky-500" />
+            <Activity
+              size={16}
+              strokeWidth={2}
+              absoluteStrokeWidth
+              aria-hidden="true"
+              className="text-sky-500"
+            />
             <span className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
               Detector Rules &amp; Circuit Breakers
             </span>
@@ -577,18 +448,18 @@ export default function OverviewTab({ isDark, detectorStatus, detectorError }) {
                 }`}
               >
                 {detectorStatus.healthy ? (
-                  <ShieldCheck size={12} strokeWidth={2} absoluteStrokeWidth />
+                  <ShieldCheck size={12} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
                 ) : (
-                  <ShieldAlert size={12} strokeWidth={2} absoluteStrokeWidth />
+                  <ShieldAlert size={12} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
                 )}
                 {detectorStatus.healthy ? 'Detector healthy' : 'Detector degraded'}
               </span>
             )}
           </div>
           {panelOpen ? (
-            <ChevronUp size={16} className="text-slate-400" />
+            <ChevronUp size={16} aria-hidden="true" className="text-slate-400" />
           ) : (
-            <ChevronDown size={16} className="text-slate-400" />
+            <ChevronDown size={16} aria-hidden="true" className="text-slate-400" />
           )}
         </button>
 

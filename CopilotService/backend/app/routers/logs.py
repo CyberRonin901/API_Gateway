@@ -1,7 +1,3 @@
-"""Logs API endpoints — search/history and real-time SSE tailing."""
-
-from __future__ import annotations
-
 from collections.abc import AsyncIterator
 from typing import Literal
 
@@ -9,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from app.core.config import settings
-from app.core.sse import format_sse, sse_response
+from app.core.sse import SSE_KEEPALIVE, format_sse, sse_response
 from app.core.state import get_services
 from app.services.http_client import UpstreamTelemetryError
 from app.services.logs_service import LogFilter, LogsResponse
@@ -29,7 +25,6 @@ async def get_logs(
     end: str | None = Query(default=None),
     direction: Literal["backward", "forward"] = Query(default="backward"),
 ) -> LogsResponse:
-    """Query gateway logs from Loki with optional route, level, and status filters."""
     service = get_services(request).logs
     try:
         return await service.search_logs(
@@ -59,7 +54,6 @@ async def stream_logs(
         description="Optional start cursor (nanosecond epoch or ISO-8601 timestamp)",
     ),
 ) -> StreamingResponse:
-    """Stream live gateway logs over SSE by polling Loki."""
     service = get_services(request).logs
     try:
         log_filter = LogFilter.from_raw(route=route, level=level, status=status)
@@ -77,7 +71,7 @@ async def stream_logs(
             is_disconnected=request.is_disconnected,
         ):
             if frame is None:
-                yield ": keepalive\n\n"
+                yield SSE_KEEPALIVE
             else:
                 event, data, event_id = frame
                 yield format_sse(event, data, event_id=event_id)

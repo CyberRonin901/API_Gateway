@@ -66,10 +66,10 @@ Goal: expose clean metrics and JSON logs from the gateway so Alloy can collect t
 ### Logs
 - [✅] Enable Spring Boot structured JSON console logging (`logging.structured.format.console=logstash` or `ecs`).
 - [✅] Ensure the Global Logging Filter logs: timestamp, level, `X-Request-Id`, route id, method, path, status, latency ms.
-- [] Log circuit-breaker state transitions and rate-limit rejections so Loki captures them.
+- [✅] Log circuit-breaker state transitions and rate-limit rejections so Loki captures them.
 
 ### Test failure endpoints (in Service A/B)
-- [ ] Add simple `/slow?ms=2000` and `/fail` endpoints to Service A/B so you can trigger real incidents later.
+- [✅] Add simple `/slow?ms=2000` and `/fail` endpoints to Service A/B so you can trigger real incidents later.
 - [✅] Add `/500Error` endpoint for server error with logs
 ---
 
@@ -198,8 +198,8 @@ Stack: Vite + React + Javascript, Tailwind, Recharts (or simple chart lib), `rea
 
 ## 10. Phase 9 — Basic safety & testing — S
 
-- [ ] Keep API keys in `.env` (never committed to git; document in `SAMPLE.env`).
-- [ ] Keep all tools read-only with hard caps (max log lines, max tool calls).
+- [✅] Keep API keys in `.env` (never committed to git; document in `SAMPLE.env`).
+- [✅] Keep all tools read-only with hard caps (max log lines, max tool calls).
 - [ ] End-to-end smoke test using Service A/B failure endpoints:
   - [ ] Send steady traffic (at least 20 requests/min) to `/slow?ms=2000` → one incident open 789bs → RCA suggests latency runbook.
   - [ ] Send steady traffic to `/fail` → several rules trip but only **one** incident and one RCA → ask chat *"why is service-a failing?"* → cites real metrics, logs, and runbook fix.

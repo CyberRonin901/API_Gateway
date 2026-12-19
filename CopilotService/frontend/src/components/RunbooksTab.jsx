@@ -8,14 +8,13 @@ import {
   Search,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import { getRunbooks, ingestRunbooks } from '../api/client.js'
+import { usePolling } from '../hooks/usePolling.js'
 
 export default function RunbooksTab() {
-  const [chunks, setChunks] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+  const { data, error, loading, refresh: reloadRunbooks } = usePolling(getRunbooks, 0)
   const [search, setSearch] = useState('')
   const [selectedSource, setSelectedSource] = useState(null)
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false)
@@ -23,40 +22,8 @@ export default function RunbooksTab() {
   const [ingestBanner, setIngestBanner] = useState(null)
   const [ingestError, setIngestError] = useState('')
 
-  const reloadRunbooks = useCallback(async () => {
-    setLoading(true)
-    setError('')
-    try {
-      const data = await getRunbooks()
-      setChunks(Array.isArray(data) ? data : [])
-    } catch (err) {
-      setError(err?.message || 'Failed to load runbooks')
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    let cancelled = false
-    getRunbooks()
-      .then((data) => {
-        if (cancelled) return
-        setChunks(Array.isArray(data) ? data : [])
-        setError('')
-      })
-      .catch((err) => {
-        if (cancelled) return
-        setError(err?.message || 'Failed to load runbooks')
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [])
-
   const grouped = useMemo(() => {
+    const chunks = Array.isArray(data) ? data : []
     const query = search.trim().toLowerCase()
     const map = new Map()
 
@@ -68,9 +35,7 @@ export default function RunbooksTab() {
           chunk.content.toLowerCase().includes(query)
         if (!match) continue
       }
-      if (!map.has(chunk.source)) {
-        map.set(chunk.source, [])
-      }
+      if (!map.has(chunk.source)) map.set(chunk.source, [])
       map.get(chunk.source).push(chunk)
     }
 
@@ -80,10 +45,9 @@ export default function RunbooksTab() {
         sections: [...items].sort((a, b) => a.id - b.id),
       }))
       .sort((a, b) => a.source.localeCompare(b.source))
-  }, [chunks, search])
+  }, [data, search])
 
-  const activeDoc =
-    grouped.find((g) => g.source === selectedSource) || grouped[0] || null
+  const activeDoc = grouped.find((g) => g.source === selectedSource) || grouped[0] || null
 
   const handleIngest = async () => {
     if (ingesting) return
@@ -109,23 +73,21 @@ export default function RunbooksTab() {
           className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-800 dark:text-emerald-200"
         >
           <div className="flex items-center gap-2">
-            <CheckCircle2 size={15} strokeWidth={2} absoluteStrokeWidth />
+            <CheckCircle2 size={15} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
             <span>
               Ingested{' '}
               <strong className="tabular-nums">{ingestBanner.files_processed}</strong> file(s),{' '}
               stored <strong className="tabular-nums">{ingestBanner.chunks_stored}</strong> chunk(s)
-              {ingestBanner.sources?.length > 0
-                ? `: ${ingestBanner.sources.join(', ')}`
-                : ''}
+              {ingestBanner.sources?.length > 0 ? `: ${ingestBanner.sources.join(', ')}` : ''}
             </span>
           </div>
           <button
             type="button"
             onClick={() => setIngestBanner(null)}
             aria-label="Dismiss ingest summary"
-            className="rounded p-1 hover:bg-emerald-500/15"
+            className="rounded p-1 hover:bg-emerald-500/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
           >
-            <X size={14} />
+            <X size={14} aria-hidden="true" />
           </button>
         </div>
       )}
@@ -149,6 +111,7 @@ export default function RunbooksTab() {
             <div className="relative">
               <Search
                 size={14}
+                aria-hidden="true"
                 className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-slate-400"
               />
               <input
@@ -157,16 +120,16 @@ export default function RunbooksTab() {
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search runbooks..."
                 aria-label="Search runbooks"
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-7 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-7 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-sky-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
               />
               {search && (
                 <button
                   type="button"
                   onClick={() => setSearch('')}
                   aria-label="Clear search"
-                  className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200"
+                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded text-slate-400 hover:text-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:hover:text-zinc-200"
                 >
-                  <X size={13} />
+                  <X size={13} aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -178,9 +141,9 @@ export default function RunbooksTab() {
               className="tap-clean flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
             >
               {ingesting ? (
-                <Loader2 size={13} className="animate-spin" />
+                <Loader2 size={13} aria-hidden="true" className="animate-spin" />
               ) : (
-                <RefreshCw size={13} strokeWidth={2} absoluteStrokeWidth />
+                <RefreshCw size={13} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
               )}
               {ingesting ? 'Re-ingesting...' : 'Re-ingest Runbooks'}
             </button>
@@ -189,18 +152,18 @@ export default function RunbooksTab() {
           <div className="max-h-[64vh] flex-1 divide-y divide-slate-100 overflow-y-auto overscroll-contain dark:divide-zinc-800/80">
             {error ? (
               <div className="space-y-2 p-4 text-xs text-rose-600 dark:text-rose-400">
-                <p>{error}</p>
+                <p>{error.message || 'Failed to load runbooks'}</p>
                 <button
                   type="button"
                   onClick={reloadRunbooks}
-                  className="rounded border border-rose-500/40 px-2.5 py-1 font-medium"
+                  className="tap-clean rounded border border-rose-500/40 px-2.5 py-1 font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-500"
                 >
                   Retry
                 </button>
               </div>
             ) : loading ? (
               <div className="flex items-center justify-center gap-2 py-10 text-xs text-slate-500 dark:text-zinc-400">
-                <Loader2 size={14} className="animate-spin" />
+                <Loader2 size={14} aria-hidden="true" className="animate-spin" />
                 Loading runbooks...
               </div>
             ) : grouped.length === 0 ? (
@@ -225,7 +188,7 @@ export default function RunbooksTab() {
                     }`}
                   >
                     <span className="flex min-w-0 items-center gap-2">
-                      <FileText size={14} className="shrink-0 text-slate-400" />
+                      <FileText size={14} aria-hidden="true" className="shrink-0 text-slate-400" />
                       <span className="truncate font-mono">{doc.source}</span>
                     </span>
                     <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums dark:bg-zinc-800 dark:text-zinc-400">
@@ -245,7 +208,7 @@ export default function RunbooksTab() {
         >
           {!activeDoc ? (
             <div className="flex min-h-[320px] flex-col items-center justify-center gap-2 text-center text-sm text-slate-500 dark:text-zinc-400">
-              <BookOpen size={24} className="text-slate-400 dark:text-zinc-600" />
+              <BookOpen size={24} aria-hidden="true" className="text-slate-400 dark:text-zinc-600" />
               <p>Select a runbook from the sidebar to inspect its indexed sections.</p>
             </div>
           ) : (
@@ -255,9 +218,9 @@ export default function RunbooksTab() {
                   <button
                     type="button"
                     onClick={() => setMobileDetailOpen(false)}
-                    className="mb-1 inline-flex items-center gap-1 text-xs font-medium text-sky-600 md:hidden dark:text-sky-400"
+                    className="mb-1 inline-flex items-center gap-1 rounded text-xs font-medium text-sky-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 md:hidden dark:text-sky-400"
                   >
-                    <ArrowLeft size={14} />
+                    <ArrowLeft size={14} aria-hidden="true" />
                     All runbooks
                   </button>
                   <h2 className="font-mono text-base font-semibold text-slate-900 dark:text-zinc-100">
@@ -269,7 +232,12 @@ export default function RunbooksTab() {
                 </span>
               </div>
 
-              <div className="max-h-[64vh] space-y-4 overflow-y-auto overscroll-contain pr-1">
+              <div
+                tabIndex={0}
+                role="region"
+                aria-label={`${activeDoc.source} sections`}
+                className="max-h-[64vh] space-y-4 overflow-y-auto overscroll-contain rounded-lg pr-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
+              >
                 {activeDoc.sections.map((section) => (
                   <article
                     key={section.id}

@@ -9,7 +9,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react'
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import { getChatHistory } from '../api/client.js'
 import { streamChat } from '../api/sse.js'
@@ -24,10 +24,10 @@ const STARTER_PROMPTS = [
 ]
 
 function createSessionId() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
-  }
-  return `session-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
+  return (
+    crypto?.randomUUID?.() ||
+    `session-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
+  )
 }
 
 function getOrCreateSessionId() {
@@ -38,11 +38,17 @@ function getOrCreateSessionId() {
   return next
 }
 
-const ChatDrawer = forwardRef(function ChatDrawer({ open, onClose }, ref) {
+function dropEmptyAssistant(messages) {
+  const last = messages[messages.length - 1]
+  return last?.role === 'assistant' && !last.content ? messages.slice(0, -1) : messages
+}
+
+export default function ChatDrawer({ open, draft, onClose }) {
   const [sessionId, setSessionId] = useState(getOrCreateSessionId)
+  const [loadedSessionId, setLoadedSessionId] = useState(null)
   const [messages, setMessages] = useState([])
-  const [historyLoading, setHistoryLoading] = useState(false)
   const [input, setInput] = useState('')
+  const [prevDraft, setPrevDraft] = useState(draft)
   const [streaming, setStreaming] = useState(false)
   const [toolStatus, setToolStatus] = useState('')
   const [chatError, setChatError] = useState('')
@@ -50,15 +56,27 @@ const ChatDrawer = forwardRef(function ChatDrawer({ open, onClose }, ref) {
   const abortRef = useRef(null)
   const endRef = useRef(null)
   const textareaRef = useRef(null)
-
-  useImperativeHandle(ref, () => ({
-    prefill(text) {
-      setInput(text)
-      requestAnimationFrame(() => textareaRef.current?.focus())
-    },
-  }))
+  const openerRef = useRef(null)
+  const onCloseRef = useRef(onClose)
 
   useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
+
+  if (draft !== prevDraft) {
+    setPrevDraft(draft)
+    if (draft?.text) setInput(draft.text)
+  }
+
+  const historyLoading = loadedSessionId !== sessionId
+
+  useEffect(() => {
+    if (!draft?.text) return
+    requestAnimationFrame(() => textareaRef.current?.focus())
+  }, [draft])
+
+  useEffect(() => {
+    if (loadedSessionId === sessionId) return
     let cancelled = false
     getChatHistory(sessionId, 50)
       .then((data) => {
@@ -77,47 +95,51 @@ const ChatDrawer = forwardRef(function ChatDrawer({ open, onClose }, ref) {
         if (!cancelled) setMessages([])
       })
       .finally(() => {
-        if (!cancelled) setHistoryLoading(false)
+        if (!cancelled) setLoadedSessionId(sessionId)
       })
     return () => {
       cancelled = true
     }
-  }, [sessionId])
+  }, [sessionId, loadedSessionId])
 
   useEffect(() => {
     if (!open) return
+    openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     requestAnimationFrame(() => textareaRef.current?.focus())
+
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') onCloseRef.current()
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, onClose])
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      const opener = openerRef.current
+      requestAnimationFrame(() => opener?.focus())
+    }
+  }, [open])
 
   useEffect(() => {
     if (!open) return
-    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    endRef.current?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'end' })
   }, [messages, toolStatus, open])
 
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort()
-    }
-  }, [])
+  useEffect(() => () => abortRef.current?.abort(), [])
 
   const handleStop = () => {
     abortRef.current?.abort()
     abortRef.current = null
     setStreaming(false)
     setToolStatus('')
+    setMessages(dropEmptyAssistant)
   }
 
   const handleNewChat = () => {
     handleStop()
     const next = createSessionId()
     localStorage.setItem(SESSION_STORAGE_KEY, next)
-    setHistoryLoading(true)
     setSessionId(next)
+    setLoadedSessionId(next)
     setMessages([])
     setChatError('')
     setInput('')
@@ -132,11 +154,13 @@ const ChatDrawer = forwardRef(function ChatDrawer({ open, onClose }, ref) {
     setStreaming(true)
     setToolStatus('')
 
-    const userMsg = { id: `u-${Date.now()}`, role: 'user', content: text }
-    const assistantId = `a-${Date.now()}`
-    const assistantMsg = { id: assistantId, role: 'assistant', content: '' }
-
-    setMessages((prev) => [...prev, userMsg, assistantMsg])
+    const now = Date.now()
+    const assistantId = `a-${now}`
+    setMessages((prev) => [
+      ...prev,
+      { id: `u-${now}`, role: 'user', content: text },
+      { id: assistantId, role: 'assistant', content: '' },
+    ])
 
     const controller = new AbortController()
     abortRef.current = controller
@@ -174,6 +198,7 @@ const ChatDrawer = forwardRef(function ChatDrawer({ open, onClose }, ref) {
         setStreaming(false)
         setToolStatus('')
         abortRef.current = null
+        setMessages(dropEmptyAssistant)
         setChatError(err?.message || 'Failed to stream response from Copilot.')
       },
     })
@@ -215,7 +240,7 @@ const ChatDrawer = forwardRef(function ChatDrawer({ open, onClose }, ref) {
         <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 dark:border-zinc-800">
           <div className="flex min-w-0 items-center gap-2">
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-sky-500/15 text-sky-600 dark:text-sky-400">
-              <Bot size={16} strokeWidth={2} absoluteStrokeWidth />
+              <Bot size={16} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <h2 className="truncate text-sm font-semibold text-slate-900 dark:text-zinc-100">
@@ -233,7 +258,7 @@ const ChatDrawer = forwardRef(function ChatDrawer({ open, onClose }, ref) {
               onClick={handleNewChat}
               className="tap-clean inline-flex items-center gap-1 rounded-lg border border-slate-200 ps-2 pe-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-900"
             >
-              <Plus size={14} strokeWidth={2} absoluteStrokeWidth />
+              <Plus size={14} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
               New Chat
             </button>
             <button
@@ -242,7 +267,7 @@ const ChatDrawer = forwardRef(function ChatDrawer({ open, onClose }, ref) {
               aria-label="Close Copilot Chat"
               className="tap-clean inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
             >
-              <X size={16} strokeWidth={2} absoluteStrokeWidth />
+              <X size={16} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -250,14 +275,14 @@ const ChatDrawer = forwardRef(function ChatDrawer({ open, onClose }, ref) {
         <div className="flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
           {historyLoading && messages.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-12 text-sm text-slate-500 dark:text-zinc-400">
-              <Loader2 size={16} className="animate-spin" />
+              <Loader2 size={16} aria-hidden="true" className="animate-spin" />
               Loading chat history...
             </div>
           ) : messages.length === 0 ? (
             <div className="space-y-4 py-6">
               <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-zinc-800 dark:bg-zinc-900/50">
                 <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-zinc-100">
-                  <Sparkles size={15} className="text-sky-500" />
+                  <Sparkles size={15} aria-hidden="true" className="text-sky-500" />
                   Ask about gateway metrics, logs, incidents, or runbooks
                 </div>
                 <p className="mt-1 text-xs text-slate-600 dark:text-zinc-400">
@@ -292,7 +317,7 @@ const ChatDrawer = forwardRef(function ChatDrawer({ open, onClose }, ref) {
                 <div key={msg.id} className={`flex gap-2.5 ${isUser ? 'justify-end' : ''}`}>
                   {!isUser && (
                     <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-sky-500/15 text-sky-600 dark:text-sky-400">
-                      <Bot size={14} strokeWidth={2} absoluteStrokeWidth />
+                      <Bot size={14} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
                     </div>
                   )}
 
@@ -311,7 +336,7 @@ const ChatDrawer = forwardRef(function ChatDrawer({ open, onClose }, ref) {
                       </div>
                     ) : isLastStreaming ? (
                       <span className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-400">
-                        <Loader2 size={13} className="animate-spin" />
+                        <Loader2 size={13} aria-hidden="true" className="animate-spin" />
                         Thinking...
                       </span>
                     ) : null}
@@ -319,7 +344,7 @@ const ChatDrawer = forwardRef(function ChatDrawer({ open, onClose }, ref) {
 
                   {isUser && (
                     <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-slate-200 text-slate-700 dark:bg-zinc-800 dark:text-zinc-300">
-                      <User size={14} strokeWidth={2} absoluteStrokeWidth />
+                      <User size={14} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
                     </div>
                   )}
                 </div>
@@ -329,7 +354,7 @@ const ChatDrawer = forwardRef(function ChatDrawer({ open, onClose }, ref) {
 
           {toolStatus && (
             <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-700 dark:text-sky-300">
-              <Wrench size={12} strokeWidth={2} absoluteStrokeWidth />
+              <Wrench size={12} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
               <span>{toolStatus}</span>
             </div>
           )}
@@ -359,7 +384,7 @@ const ChatDrawer = forwardRef(function ChatDrawer({ open, onClose }, ref) {
               onKeyDown={handleKeyDown}
               placeholder="Ask about errors, latency, breakers, or runbooks..."
               aria-label="Chat message"
-              className="min-h-[44px] max-h-36 flex-1 resize-y rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
+              className="min-h-[44px] max-h-36 flex-1 resize-y rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-sky-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
             />
             {streaming ? (
               <button
@@ -368,7 +393,7 @@ const ChatDrawer = forwardRef(function ChatDrawer({ open, onClose }, ref) {
                 aria-label="Stop streaming"
                 className="tap-clean inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-500"
               >
-                <Square size={13} strokeWidth={2} absoluteStrokeWidth />
+                <Square size={13} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
                 Stop
               </button>
             ) : (
@@ -379,7 +404,7 @@ const ChatDrawer = forwardRef(function ChatDrawer({ open, onClose }, ref) {
                 className="tap-clean inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg bg-sky-600 ps-3 pe-2.5 text-xs font-semibold text-white transition-colors hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:bg-sky-500 dark:text-zinc-950 dark:hover:bg-sky-400"
               >
                 Send
-                <SendHorizontal size={14} strokeWidth={2} absoluteStrokeWidth />
+                <SendHorizontal size={14} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
               </button>
             )}
           </div>
@@ -387,6 +412,4 @@ const ChatDrawer = forwardRef(function ChatDrawer({ open, onClose }, ref) {
       </aside>
     </div>
   )
-})
-
-export default ChatDrawer
+}

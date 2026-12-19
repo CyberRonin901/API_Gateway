@@ -1,13 +1,6 @@
-"""Runbook ingestion and pgvector similarity search for RAG."""
-
-from __future__ import annotations
-
 from pathlib import Path
-from typing import Any
 
-import psycopg
 from pgvector import Vector
-from pgvector.psycopg import register_vector_async
 from pydantic import BaseModel
 from pydantic_ai.embeddings import Embedder, EmbeddingSettings
 from pydantic_ai.embeddings.google import GoogleEmbeddingModel
@@ -20,32 +13,26 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 class RagConfigurationError(RuntimeError):
-    """Raised when required RAG embedding configuration is missing."""
+    pass
 
 
 class RagEmbeddingError(RuntimeError):
-    """Raised when the embedding provider fails or returns invalid vectors."""
+    pass
 
 
 class DocChunk(BaseModel):
-    """Single Markdown section prepared for embedding and storage."""
-
     source: str
     heading: str
     content: str
 
 
 class IngestResult(BaseModel):
-    """Summary returned after ingesting runbook Markdown files."""
-
     files_processed: int
     chunks_stored: int
     sources: list[str]
 
 
 class RunbookSearchResult(BaseModel):
-    """Single runbook chunk returned by similarity search."""
-
     source: str
     heading: str
     content: str
@@ -53,8 +40,6 @@ class RunbookSearchResult(BaseModel):
 
 
 class StoredDocChunk(BaseModel):
-    """Stored runbook chunk row from ``doc_chunks`` (excluding raw embedding)."""
-
     id: int
     source: str
     heading: str
@@ -62,7 +47,6 @@ class StoredDocChunk(BaseModel):
 
 
 def chunk_markdown(source: str, text: str) -> list[DocChunk]:
-    """Split a Markdown document by ``##`` headings, preserving ``# Title`` context."""
     chunks: list[DocChunk] = []
     title: str | None = None
     current_heading: str | None = None
@@ -78,13 +62,9 @@ def chunk_markdown(source: str, text: str) -> list[DocChunk]:
             chunks.append(DocChunk(source=source, heading="", content=content))
             return
 
-        parts: list[str] = []
-        if title:
-            parts.append(f"# {title}")
-        parts.append(f"## {current_heading}")
-        if body:
-            parts.append(body)
-        chunks.append(DocChunk(source=source, heading=current_heading, content="\n\n".join(parts)))
+        header = f"# {title}\n\n## {current_heading}" if title else f"## {current_heading}"
+        content = f"{header}\n\n{body}" if body else header
+        chunks.append(DocChunk(source=source, heading=current_heading, content=content))
 
     for line in text.splitlines():
         if line.lstrip().startswith("```"):
@@ -109,8 +89,6 @@ def chunk_markdown(source: str, text: str) -> list[DocChunk]:
 
 
 class RagService:
-    """Ingests runbook Markdown files and searches ``doc_chunks`` in pgvector."""
-
     def __init__(
         self,
         database_url: str | None = None,
@@ -137,17 +115,7 @@ class RagService:
             )
         return self._embedder
 
-    async def _connect(self) -> psycopg.AsyncConnection[dict[str, Any]]:
-        conn = await open_async_conn(self._database_url)
-        try:
-            await register_vector_async(conn)
-        except Exception:
-            await conn.close()
-            raise
-        return conn
-
     def load_runbook_chunks(self) -> tuple[list[str], list[DocChunk]]:
-        """Read all Markdown runbooks in ``runbooks_dir`` and split them into chunks."""
         if not self._runbooks_dir.is_dir():
             raise FileNotFoundError(f"Runbooks directory not found: {self._runbooks_dir}")
 
@@ -159,13 +127,10 @@ class RagService:
         chunks: list[DocChunk] = []
         for path in files:
             sources.append(path.name)
-            text = path.read_text(encoding="utf-8")
-            chunks.extend(chunk_markdown(path.name, text))
-
+            chunks.extend(chunk_markdown(path.name, path.read_text(encoding="utf-8")))
         return sources, chunks
 
     async def ingest_runbooks(self) -> IngestResult:
-        """Embed all runbook chunks and refresh ``doc_chunks`` in one transaction."""
         sources, chunks = self.load_runbook_chunks()
         embedder = self._get_embedder()
 
@@ -174,22 +139,16 @@ class RagService:
         except Exception as exc:
             raise RagEmbeddingError(f"Failed to generate embeddings: {exc}") from exc
 
-        embeddings = embed_result.embeddings
-        if len(embeddings) != len(chunks):
-            raise RagEmbeddingError(
-                f"Expected {len(chunks)} embeddings, got {len(embeddings)}."
-            )
-
         expected_dim = settings.embedding_dim
         rows: list[tuple[str, str, str, Vector]] = []
-        for chunk, vec in zip(chunks, embeddings, strict=True):
+        for chunk, vec in zip(chunks, embed_result.embeddings, strict=True):
             if len(vec) != expected_dim:
                 raise RagEmbeddingError(
                     f"Expected embedding dimension {expected_dim}, got {len(vec)}."
                 )
             rows.append((chunk.source, chunk.heading, chunk.content, Vector(vec)))
 
-        async with await self._connect() as conn, conn.transaction():
+        async with await open_async_conn(self._database_url, vector=True) as conn, conn.transaction():
             await conn.execute("DELETE FROM doc_chunks")
             async with conn.cursor() as cur:
                 await cur.executemany(
@@ -207,8 +166,7 @@ class RagService:
         )
 
     async def list_chunks(self) -> list[StoredDocChunk]:
-        """Return all stored runbook chunks ordered by source and ID."""
-        async with await self._connect() as conn:
+        async with await open_async_conn(self._database_url) as conn:
             cur = await conn.execute(
                 """
                 SELECT id, source, heading, content
@@ -223,7 +181,6 @@ class RagService:
     async def search_runbooks(
         self, query: str, top_k: int | None = None
     ) -> list[RunbookSearchResult]:
-        """Embed a query and return the top matching runbook chunks by cosine similarity."""
         cleaned = query.strip()
         if not cleaned:
             raise ValueError("Query must not be empty")
@@ -238,10 +195,6 @@ class RagService:
         except Exception as exc:
             raise RagEmbeddingError(f"Failed to embed query: {exc}") from exc
 
-        if len(embed_result.embeddings) != 1:
-            raise RagEmbeddingError(
-                f"Expected 1 query embedding, got {len(embed_result.embeddings)}."
-            )
         vec = embed_result.embeddings[0]
         if len(vec) != settings.embedding_dim:
             raise RagEmbeddingError(
@@ -249,7 +202,7 @@ class RagService:
             )
 
         query_vector = Vector(vec)
-        async with await self._connect() as conn:
+        async with await open_async_conn(self._database_url, vector=True) as conn:
             cur = await conn.execute(
                 """
                 SELECT source, heading, content, 1 - (embedding <=> %s) AS score
@@ -270,8 +223,3 @@ class RagService:
             )
             for row in rows
         ]
-
-
-async def search_runbooks(query: str, top_k: int = 3) -> list[RunbookSearchResult]:
-    """Embed ``query`` and return the top matching runbook chunks from ``doc_chunks``."""
-    return await RagService().search_runbooks(query, top_k=top_k)

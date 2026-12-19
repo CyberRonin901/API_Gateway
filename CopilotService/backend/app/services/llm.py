@@ -1,7 +1,3 @@
-"""Shared pydantic-ai model construction and per-turn tool-budget helpers."""
-
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -19,13 +15,11 @@ COPILOT_TOOLSET = FunctionToolset(COPILOT_TOOLS)
 
 
 class LLMConfigurationError(RuntimeError):
-    """Raised when required LLM configuration is missing."""
+    pass
 
 
 @dataclass
 class BudgetedToolset(WrapperToolset[AppServices]):
-    """Enforces a hard per-turn tool execution cap without throwing mid-batch."""
-
     max_calls: int
     calls_used: int = 0
 
@@ -51,8 +45,6 @@ class BudgetedToolset(WrapperToolset[AppServices]):
 
 @dataclass(frozen=True)
 class BudgetedRunConfig:
-    """Prepared toolset, dynamic settings/instructions, and limits for one agent run."""
-
     budget: BudgetedToolset | None
     toolsets: list[BudgetedToolset] | None
     model_settings: Callable[[RunContext[AppServices]], ModelSettings] | None
@@ -65,12 +57,13 @@ class BudgetedRunConfig:
 
 
 def build_google_model() -> GoogleModel:
-    """Build the configured GoogleModel or raise LLMConfigurationError if unconfigured."""
     api_key = settings.resolved_llm_api_key
     if not api_key:
         raise LLMConfigurationError("Missing LLM API key. Set LLM_API_KEY.")
-    provider = GoogleProvider(api_key=api_key)
-    return GoogleModel(settings.resolved_llm_model, provider=provider)
+    return GoogleModel(
+        settings.resolved_llm_model,
+        provider=GoogleProvider(api_key=api_key),
+    )
 
 
 def prepare_budgeted_run(
@@ -79,7 +72,6 @@ def prepare_budgeted_run(
     synthesis_prompt: str,
     max_calls: int,
 ) -> BudgetedRunConfig:
-    """Build per-run tool budget, tool_choice='none' switch, and synthesis instructions."""
     usage_limits = UsageLimits(request_limit=max_calls + 4)
     if max_calls <= 0:
         return BudgetedRunConfig(

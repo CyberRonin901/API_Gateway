@@ -1,7 +1,3 @@
-"""Incidents and detector status endpoints."""
-
-from __future__ import annotations
-
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
@@ -19,7 +15,6 @@ async def list_incidents(
     incident_status: str | None = Query(default=None, alias="status"),
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[IncidentRecord]:
-    """List incidents, optionally filtered by OPEN or RESOLVED."""
     normalized: IncidentStatus | None = None
     if incident_status is not None:
         upper = incident_status.upper()
@@ -39,7 +34,6 @@ async def list_incidents(
 
 @router.get("/incidents/{incident_id}", response_model=IncidentRecord)
 async def get_incident(incident_id: int, request: Request) -> IncidentRecord:
-    """Fetch a single incident by ID."""
     incident = await get_services(request).store.get_incident(incident_id)
     if incident is None:
         raise HTTPException(
@@ -51,7 +45,6 @@ async def get_incident(incident_id: int, request: Request) -> IncidentRecord:
 
 @router.post("/incidents/{incident_id}/resolve", response_model=IncidentRecord)
 async def resolve_incident(incident_id: int, request: Request) -> IncidentRecord:
-    """Manually resolve an OPEN incident (e.g., when route traffic has stopped)."""
     incident = await get_services(request).detector.resolve_incident(incident_id)
     if incident is None:
         raise HTTPException(
@@ -63,7 +56,6 @@ async def resolve_incident(incident_id: int, request: Request) -> IncidentRecord
 
 @router.post("/incidents/{incident_id}/rca/retry", response_model=IncidentRecord)
 async def retry_incident_rca(incident_id: int, request: Request) -> IncidentRecord:
-    """Re-run background RCA for a failed or completed incident, reusing its stored window."""
     try:
         incident = await get_services(request).rca.retry(incident_id)
     except RCAConflictError as exc:
@@ -81,7 +73,6 @@ async def retry_incident_rca(incident_id: int, request: Request) -> IncidentReco
 
 @router.get("/detector/status")
 async def detector_status(request: Request) -> dict[str, Any]:
-    """Return current detector health, telemetry-missing alert state, and rule states."""
     services = get_services(request)
     detector = services.detector
     task = services.detector_task

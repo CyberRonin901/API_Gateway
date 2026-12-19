@@ -1,13 +1,8 @@
-"""PostgreSQL persistence layer for incidents."""
-
-from __future__ import annotations
-
 import json
 from datetime import datetime
 from typing import Any, Literal
 
-import psycopg
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.db.database import open_async_conn
@@ -18,8 +13,6 @@ RCAStatus = Literal["pending", "running", "done", "failed"]
 
 
 class TriggeredRule(BaseModel):
-    """Structured record for a single breached rule attached to an incident."""
-
     rule: str
     observed: float | str | None = None
     threshold: float | str | None = None
@@ -28,8 +21,6 @@ class TriggeredRule(BaseModel):
 
 
 class IncidentRecord(BaseModel):
-    """Database representation of an incident row."""
-
     id: int
     route: str
     status: IncidentStatus
@@ -42,58 +33,31 @@ class IncidentRecord(BaseModel):
     rca_status: RCAStatus
     rca_json: dict[str, Any] | None = None
 
-    @field_validator("triggered_rules", mode="before")
-    @classmethod
-    def _coerce_rules(cls, value: Any) -> list[Any]:
-        return list(value) if value else []
-
 
 class IncidentStore:
-    """Thin async repository over the ``incidents`` table."""
-
     def __init__(self, database_url: str | None = None) -> None:
         self._database_url = database_url or settings.database_url
-
-    async def _connect(self) -> psycopg.AsyncConnection[dict[str, Any]]:
-        return await open_async_conn(self._database_url)
-
-    async def get_open_incident(self, route: str) -> IncidentRecord | None:
-        """Return the active OPEN incident for a route, if any."""
-        async with await self._connect() as conn:
-            cur = await conn.execute(
-                "SELECT * FROM incidents WHERE route = %s AND status = 'OPEN'",
-                (route,),
-            )
-            row = await cur.fetchone()
-            return IncidentRecord.model_validate(row) if row else None
 
     async def list_incidents(
         self, status: IncidentStatus | None = None, limit: int | None = 50
     ) -> list[IncidentRecord]:
-        """List incidents, optionally filtered by status and capped by limit."""
-        clauses: list[str] = []
+        sql = "SELECT * FROM incidents"
         params: list[Any] = []
         if status is not None:
-            clauses.append("status = %s")
+            sql += " WHERE status = %s"
             params.append(status.upper())
-        where_sql = f"WHERE {' AND '.join(clauses)} " if clauses else ""
-        limit_sql = " LIMIT %s" if limit is not None else ""
+        sql += " ORDER BY opened_at DESC"
         if limit is not None:
+            sql += " LIMIT %s"
             params.append(limit)
 
-        sql = f"SELECT * FROM incidents {where_sql}ORDER BY opened_at DESC{limit_sql}"
-        async with await self._connect() as conn:
+        async with await open_async_conn(self._database_url) as conn:
             cur = await conn.execute(sql, tuple(params))
             rows = await cur.fetchall()
             return [IncidentRecord.model_validate(r) for r in rows]
 
-    async def list_open_incidents(self) -> list[IncidentRecord]:
-        """Return all OPEN incidents ordered newest first."""
-        return await self.list_incidents(status="OPEN", limit=None)
-
     async def get_incident(self, incident_id: int) -> IncidentRecord | None:
-        """Fetch a single incident by ID."""
-        async with await self._connect() as conn:
+        async with await open_async_conn(self._database_url) as conn:
             cur = await conn.execute(
                 "SELECT * FROM incidents WHERE id = %s",
                 (incident_id,),
@@ -109,9 +73,8 @@ class IncidentStore:
         window_start: datetime,
         window_end: datetime,
     ) -> tuple[IncidentRecord, bool]:
-        """Insert a new OPEN incident or return the existing OPEN one for the route."""
         rules_json = json.dumps([r.model_dump(mode="json") for r in triggered_rules])
-        async with await self._connect() as conn:
+        async with await open_async_conn(self._database_url) as conn:
             for _ in range(2):
                 cur = await conn.execute(
                     """
@@ -145,11 +108,10 @@ class IncidentStore:
         rule_entries: list[TriggeredRule],
         severity: IncidentSeverity | None = None,
     ) -> tuple[IncidentRecord | None, bool]:
-        """Atomically append any new rules to an OPEN incident inside a FOR UPDATE lock."""
         if not rule_entries:
             return await self.get_incident(incident_id), False
 
-        async with await self._connect() as conn:
+        async with await open_async_conn(self._database_url) as conn:
             cur = await conn.execute(
                 "SELECT * FROM incidents WHERE id = %s AND status = 'OPEN' FOR UPDATE",
                 (incident_id,),
@@ -184,8 +146,7 @@ class IncidentStore:
             return (IncidentRecord.model_validate(updated), True) if updated else (None, False)
 
     async def resolve_incident(self, incident_id: int) -> IncidentRecord | None:
-        """Mark an OPEN incident as RESOLVED and return the updated row."""
-        async with await self._connect() as conn:
+        async with await open_async_conn(self._database_url) as conn:
             cur = await conn.execute(
                 """
                 UPDATE incidents
@@ -199,18 +160,28 @@ class IncidentStore:
             row = await cur.fetchone()
             return IncidentRecord.model_validate(row) if row else None
 
-    async def get_pending_or_running_incidents(self) -> list[IncidentRecord]:
-        """Return incidents with incomplete RCA tasks ordered oldest first."""
-        async with await self._connect() as conn:
+    async def get_incomplete_rca(self) -> tuple[list[IncidentRecord], set[int]]:
+        """Reset interrupted 'running' RCA rows to 'pending' and return all pending rows."""
+        async with await open_async_conn(self._database_url) as conn:
+            cur = await conn.execute(
+                """
+                UPDATE incidents
+                SET rca_status = 'pending'
+                WHERE rca_status = 'running'
+                RETURNING id
+                """
+            )
+            was_running = {int(row["id"]) for row in await cur.fetchall()}
+
             cur = await conn.execute(
                 """
                 SELECT * FROM incidents
-                WHERE rca_status IN ('pending', 'running')
+                WHERE rca_status = 'pending'
                 ORDER BY opened_at ASC
                 """
             )
             rows = await cur.fetchall()
-            return [IncidentRecord.model_validate(r) for r in rows]
+            return [IncidentRecord.model_validate(r) for r in rows], was_running
 
     async def update_rca_status(
         self,
@@ -220,7 +191,6 @@ class IncidentStore:
         *,
         expected_statuses: tuple[RCAStatus, ...] | None = None,
     ) -> IncidentRecord | None:
-        """Update an incident's RCA status and optional structured payload."""
         where_sql = "WHERE id = %s"
         params: list[Any] = [
             rca_status,
@@ -231,7 +201,7 @@ class IncidentStore:
             where_sql += " AND rca_status = ANY(%s)"
             params.append(list(expected_statuses))
 
-        async with await self._connect() as conn:
+        async with await open_async_conn(self._database_url) as conn:
             cur = await conn.execute(
                 f"""
                 UPDATE incidents
@@ -245,28 +215,13 @@ class IncidentStore:
             row = await cur.fetchone()
             return IncidentRecord.model_validate(row) if row else None
 
-    async def reset_running_rca(self) -> set[int]:
-        """Reset interrupted 'running' RCA rows back to 'pending' and return their IDs."""
-        async with await self._connect() as conn:
-            cur = await conn.execute(
-                """
-                UPDATE incidents
-                SET rca_status = 'pending'
-                WHERE rca_status = 'running'
-                RETURNING id
-                """
-            )
-            rows = await cur.fetchall()
-            return {int(row["id"]) for row in rows}
-
     async def start_rca(
         self,
         incident_id: int,
         fallback_window_start: datetime,
         fallback_window_end: datetime,
     ) -> IncidentRecord | None:
-        """Set rca_status='running' and lock window bounds if not already stored."""
-        async with await self._connect() as conn:
+        async with await open_async_conn(self._database_url) as conn:
             cur = await conn.execute(
                 """
                 UPDATE incidents
@@ -284,8 +239,7 @@ class IncidentStore:
     async def reset_rca_for_retry(
         self, incident_id: int
     ) -> tuple[IncidentRecord | None, bool]:
-        """Reset rca_status='pending' when failed or done; return (record, reset)."""
-        async with await self._connect() as conn:
+        async with await open_async_conn(self._database_url) as conn:
             cur = await conn.execute(
                 """
                 UPDATE incidents

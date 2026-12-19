@@ -1,5 +1,3 @@
-"""Typed application service container stored on FastAPI app.state."""
-
 from __future__ import annotations
 
 import asyncio
@@ -23,8 +21,6 @@ if TYPE_CHECKING:
 
 @dataclass
 class AppServices:
-    """Shared long-lived service instances wired in FastAPI lifespan."""
-
     prom: PrometheusClient
     loki: LokiClient
     store: IncidentStore
@@ -39,5 +35,4 @@ class AppServices:
 
 
 def get_services(request: Request) -> AppServices:
-    """Return the AppServices container attached to the active FastAPI app."""
     return request.app.state.services

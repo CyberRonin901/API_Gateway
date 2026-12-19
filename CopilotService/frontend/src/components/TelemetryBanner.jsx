@@ -14,6 +14,7 @@ export default function TelemetryBanner({ alert, onCheckStatus }) {
             size={17}
             strokeWidth={2}
             absoluteStrokeWidth
+            aria-hidden="true"
             className="shrink-0 text-amber-600 dark:text-amber-400"
           />
           <p className="text-xs sm:text-sm">
@@ -29,7 +30,7 @@ export default function TelemetryBanner({ alert, onCheckStatus }) {
           onClick={onCheckStatus}
           className="tap-clean inline-flex shrink-0 items-center gap-1.5 rounded-md border border-amber-600/30 bg-white/70 ps-2.5 pe-3 py-1 text-xs font-medium text-amber-900 transition-colors hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 dark:border-amber-400/30 dark:bg-zinc-900/70 dark:text-amber-200 dark:hover:bg-zinc-900"
         >
-          <RefreshCw size={13} strokeWidth={2} absoluteStrokeWidth />
+          <RefreshCw size={13} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
           Check status
         </button>
       </div>

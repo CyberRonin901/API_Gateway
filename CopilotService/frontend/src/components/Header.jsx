@@ -31,30 +31,28 @@ export default function Header({
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-2 sm:h-14 sm:flex-nowrap sm:py-0 sm:px-6">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-500/10 text-sky-600 ring-1 ring-sky-500/20 dark:bg-sky-500/15 dark:text-sky-400">
-            <ShieldAlert size={17} strokeWidth={2} absoluteStrokeWidth />
+            <ShieldAlert size={17} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
           </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="truncate text-sm font-semibold tracking-tight text-slate-900 dark:text-zinc-100">
-                API Gateway Ops Copilot
-              </span>
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-sm font-semibold tracking-tight text-slate-900 dark:text-zinc-100">
+              API Gateway Ops Copilot
+            </span>
+            <span
+              className="hidden items-center gap-1 rounded-full border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600 sm:inline-flex dark:border-zinc-800 dark:text-zinc-400"
+              title={eventsConnected ? 'SSE /api/events connected' : 'SSE /api/events disconnected'}
+            >
               <span
-                className="hidden items-center gap-1 rounded-full border border-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-600 sm:inline-flex dark:border-zinc-800 dark:text-zinc-400"
-                title={eventsConnected ? 'SSE /api/events connected' : 'SSE /api/events disconnected'}
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    eventsConnected ? 'bg-emerald-500' : 'bg-amber-500'
-                  }`}
-                />
-                {eventsConnected ? 'Live' : 'Connecting'}
-              </span>
-            </div>
+                aria-hidden="true"
+                className={`h-1.5 w-1.5 rounded-full ${
+                  eventsConnected ? 'bg-emerald-500' : 'bg-amber-500'
+                }`}
+              />
+              {eventsConnected ? 'Live' : 'Connecting'}
+            </span>
           </div>
         </div>
 
         <nav
-          role="tablist"
           aria-label="Dashboard sections"
           className="order-3 flex w-full items-center gap-1 overflow-x-auto pb-1 sm:order-2 sm:w-auto sm:pb-0"
         >
@@ -67,8 +65,7 @@ export default function Header({
               <button
                 key={tab.id}
                 type="button"
-                role="tab"
-                aria-selected={isActive}
+                aria-current={isActive ? 'page' : undefined}
                 onClick={() => onTabChange(tab.id)}
                 className={`tap-clean inline-flex shrink-0 items-center gap-1.5 rounded-lg ps-2.5 pe-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                   isActive
@@ -76,7 +73,12 @@ export default function Header({
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100'
                 }`}
               >
-                <Icon size={15} strokeWidth={isActive ? 2.2 : 1.75} absoluteStrokeWidth />
+                <Icon
+                  size={15}
+                  strokeWidth={isActive ? 2.2 : 1.75}
+                  absoluteStrokeWidth
+                  aria-hidden="true"
+                />
                 <span>{tab.label}</span>
                 {showBadge && (
                   <span
@@ -103,9 +105,9 @@ export default function Header({
             className="tap-clean inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
           >
             {isDark ? (
-              <Sun size={16} strokeWidth={1.75} absoluteStrokeWidth />
+              <Sun size={16} strokeWidth={1.75} absoluteStrokeWidth aria-hidden="true" />
             ) : (
-              <Moon size={16} strokeWidth={1.75} absoluteStrokeWidth />
+              <Moon size={16} strokeWidth={1.75} absoluteStrokeWidth aria-hidden="true" />
             )}
           </button>
 
@@ -119,7 +121,7 @@ export default function Header({
                 : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'
             }`}
           >
-            <MessageSquare size={15} strokeWidth={2} absoluteStrokeWidth />
+            <MessageSquare size={15} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
             <span className="hidden sm:inline">Copilot Chat</span>
             <span className="sm:hidden">Chat</span>
           </button>

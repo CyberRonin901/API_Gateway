@@ -1,7 +1,3 @@
-"""Shared validation and scalar parsing helpers for telemetry services."""
-
-from __future__ import annotations
-
 import math
 import re
 from typing import Any
@@ -13,7 +9,6 @@ _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600}
 
 
 def validate_route(route: str | None) -> str | None:
-    """Validate and normalize an optional route filter."""
     clean = route.strip() if route else ""
     if not clean:
         return None
@@ -25,7 +20,6 @@ def validate_route(route: str | None) -> str | None:
 
 
 def parse_window(window: str) -> int:
-    """Parse a positive integer window string (s/m/h, max 24h) into seconds."""
     match = _WINDOW_RE.match(window.strip())
     if not match:
         raise ValueError(
@@ -43,7 +37,6 @@ def parse_window(window: str) -> int:
 
 
 def to_float(raw: Any) -> float | None:
-    """Convert raw value to a finite float, or None (rejecting bools)."""
     if raw is None or isinstance(raw, bool):
         return None
     try:
@@ -54,7 +47,6 @@ def to_float(raw: Any) -> float | None:
 
 
 def to_int(raw: Any) -> int | None:
-    """Convert raw value to an int, or None (rejecting bools)."""
     if raw is None or isinstance(raw, bool):
         return None
     try:

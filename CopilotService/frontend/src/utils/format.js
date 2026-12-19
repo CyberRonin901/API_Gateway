@@ -1,3 +1,31 @@
+const pad2 = (n) => String(n).padStart(2, '0')
+
+export function formatTime(isoOrDate) {
+  if (!isoOrDate) return '—'
+  const date = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate)
+  if (Number.isNaN(date.getTime())) return String(isoOrDate)
+  return date.toLocaleTimeString([], {
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  })
+}
+
+export function formatDateTime(iso) {
+  if (!iso) return '—'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return String(iso)
+  return date.toLocaleString([], {
+    hour12: false,
+    month: 'short',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  })
+}
+
 export function logKey(entry) {
   return `${entry.timestamp_ns || entry.timestamp}-${entry.request_id || ''}-${(entry.raw || '').slice(0, 48)}`
 }
@@ -6,15 +34,9 @@ export function formatLogTimestamp(timestamp, includeDate = false) {
   if (!timestamp) return '--:--:--.---'
   const date = new Date(timestamp)
   if (Number.isNaN(date.getTime())) return String(timestamp)
-  const hh = String(date.getHours()).padStart(2, '0')
-  const mm = String(date.getMinutes()).padStart(2, '0')
-  const ss = String(date.getSeconds()).padStart(2, '0')
-  const ms = String(date.getMilliseconds()).padStart(3, '0')
-  const time = `${hh}:${mm}:${ss}.${ms}`
+  const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}.${String(date.getMilliseconds()).padStart(3, '0')}`
   if (!includeDate) return time
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${month}-${day} ${time}`
+  return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${time}`
 }
 
 export function statusClass(status) {
@@ -27,20 +49,13 @@ export function statusClass(status) {
 
 export function toLocalDateTimeValue(date) {
   if (!(date instanceof Date) || Number.isNaN(date.getTime())) return ''
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  const hh = String(date.getHours()).padStart(2, '0')
-  const mm = String(date.getMinutes()).padStart(2, '0')
-  const ss = String(date.getSeconds()).padStart(2, '0')
-  return `${year}-${month}-${day}T${hh}:${mm}:${ss}`
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
 }
 
 export function parseLocalDateTimeToIso(value) {
   if (!value || !String(value).trim()) return null
   const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return null
-  return date.toISOString()
+  return Number.isNaN(date.getTime()) ? null : date.toISOString()
 }
 
 export function getLocalTimeZoneLabel() {

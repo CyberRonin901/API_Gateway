@@ -1,12 +1,11 @@
 import { AlertOctagon, Info, X } from 'lucide-react'
 
 export default function ToastContainer({ toasts, onSelectIncident, onDismiss }) {
-  if (!toasts || toasts.length === 0) return null
-
   return (
     <div
+      role="status"
       aria-live="polite"
-      className="pointer-events-none fixed right-4 bottom-4 z-40 flex w-full max-w-sm flex-col gap-2.5 pl-8 sm:pl-0"
+      className="pointer-events-none fixed inset-x-4 bottom-4 z-40 flex flex-col gap-2.5 sm:start-auto sm:end-4 sm:w-full sm:max-w-sm"
     >
       {toasts.map((toast) => {
         const isIncident = toast.kind === 'incident'
@@ -18,6 +17,7 @@ export default function ToastContainer({ toasts, onSelectIncident, onDismiss }) 
             className="surface-card pointer-events-auto flex items-start gap-3 rounded-xl bg-white p-3.5 shadow-lg dark:bg-zinc-900"
           >
             <div
+              aria-hidden="true"
               className={`mt-0.5 shrink-0 ${
                 isIncident
                   ? 'text-rose-600 dark:text-rose-400'
@@ -33,7 +33,7 @@ export default function ToastContainer({ toasts, onSelectIncident, onDismiss }) 
                 if (toast.incidentId) onSelectIncident(toast.incidentId)
                 onDismiss(toast.id)
               }}
-              className="min-w-0 flex-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
+              className="min-w-0 flex-1 text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
             >
               <p className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
                 {toast.title}
@@ -47,7 +47,7 @@ export default function ToastContainer({ toasts, onSelectIncident, onDismiss }) 
               aria-label="Dismiss notification"
               className="tap-clean shrink-0 rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
             >
-              <X size={14} strokeWidth={2} absoluteStrokeWidth />
+              <X size={14} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
             </button>
           </div>
         )

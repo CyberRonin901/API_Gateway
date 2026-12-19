@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getDetectorStatus, parseDetectorStatus } from '../api/client.js'
 import { subscribeEvents } from '../api/sse.js'
 import { usePolling } from './usePolling.js'
 
 const TOAST_TTL_MS = 8000
+const DEFAULT_TELEMETRY_REASON =
+  'Prometheus or Loki is unreachable, or gateway metrics have stopped arriving.'
 
 export function useEvents() {
   const [toasts, setToasts] = useState([])
   const [incidentSignal, setIncidentSignal] = useState(0)
-  const [lastIncidentEvent, setLastIncidentEvent] = useState(null)
   const [sseTelemetryAlert, setSseTelemetryAlert] = useState(null)
   const [eventsConnected, setEventsConnected] = useState(false)
   const timersRef = useRef(new Map())
@@ -19,7 +20,7 @@ export function useEvents() {
     refresh: refreshDetector,
   } = usePolling(getDetectorStatus, 10000)
 
-  const detectorStatus = parseDetectorStatus(rawDetectorStatus)
+  const detectorStatus = useMemo(() => parseDetectorStatus(rawDetectorStatus), [rawDetectorStatus])
 
   const dismissToast = useCallback((id) => {
     const timer = timersRef.current.get(id)
@@ -30,18 +31,15 @@ export function useEvents() {
     setToasts((prev) => prev.filter((t) => t.id !== id))
   }, [])
 
-  const pushToast = useCallback(
-    (toast) => {
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-      setToasts((prev) => [...prev.slice(-4), { ...toast, id, createdAt: Date.now() }])
-      const timer = setTimeout(() => {
-        timersRef.current.delete(id)
-        setToasts((prev) => prev.filter((t) => t.id !== id))
-      }, TOAST_TTL_MS)
-      timersRef.current.set(id, timer)
-    },
-    [],
-  )
+  const pushToast = useCallback((toast) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+    setToasts((prev) => [...prev.slice(-4), { ...toast, id }])
+    const timer = setTimeout(() => {
+      timersRef.current.delete(id)
+      setToasts((prev) => prev.filter((t) => t.id !== id))
+    }, TOAST_TTL_MS)
+    timersRef.current.set(id, timer)
+  }, [])
 
   useEffect(() => {
     const timers = timersRef.current
@@ -60,49 +58,42 @@ export function useEvents() {
           setSseTelemetryAlert(
             restored
               ? { active: false, reason: '' }
-              : {
-                  active: true,
-                  reason: data?.reason || data?.message || 'Gateway metrics or logs are missing.',
-                },
+              : { active: true, reason: data?.reason || data?.message || DEFAULT_TELEMETRY_REASON },
           )
           refreshDetector()
           return
         }
 
-        if (lower.includes('incident')) {
-          const incident = data?.incident || data
-          const incidentId = incident?.id ?? data?.incident_id ?? null
-          const route = incident?.route || data?.route || 'unknown route'
+        if (!lower.includes('incident')) return
 
-          setIncidentSignal((n) => n + 1)
-          setLastIncidentEvent({ type: lower, incident })
+        const incident = data?.incident || data
+        const incidentId = incident?.id ?? data?.incident_id ?? null
+        const route = incident?.route || data?.route || 'unknown route'
+        setIncidentSignal((n) => n + 1)
 
-          if (lower.includes('open')) {
-            pushToast({
-              kind: 'incident',
-              title: `Incident opened on ${route}`,
-              message: incident?.severity
-                ? `${incident.severity} — click to inspect rules & RCA`
-                : 'Click to view incident details',
-              incidentId,
-            })
-          } else if (lower.includes('rca_ready') || lower.includes('rca')) {
-            pushToast({
-              kind: 'info',
-              title: `RCA ready for ${route}`,
-              message: 'AI root cause analysis completed. Click to view report.',
-              incidentId,
-            })
-          }
+        if (lower.includes('open')) {
+          pushToast({
+            kind: 'incident',
+            title: `Incident opened on ${route}`,
+            message: incident?.severity
+              ? `${incident.severity} — click to inspect rules & RCA`
+              : 'Click to view incident details',
+            incidentId,
+          })
+        } else if (lower.includes('rca_ready') || lower.includes('rca')) {
+          pushToast({
+            kind: 'info',
+            title: `RCA ready for ${route}`,
+            message: 'AI root cause analysis completed. Click to view report.',
+            incidentId,
+          })
         }
       },
     })
 
     return () => {
       unsubscribe()
-      for (const timer of timers.values()) {
-        clearTimeout(timer)
-      }
+      for (const timer of timers.values()) clearTimeout(timer)
       timers.clear()
     }
   }, [pushToast, refreshDetector])
@@ -111,9 +102,7 @@ export function useEvents() {
     ? {
         active: true,
         reason:
-          detectorStatus.telemetryReason ||
-          sseTelemetryAlert?.reason ||
-          'Prometheus or Loki is unreachable, or gateway metrics have stopped arriving.',
+          detectorStatus.telemetryReason || sseTelemetryAlert?.reason || DEFAULT_TELEMETRY_REASON,
       }
     : sseTelemetryAlert?.active
       ? sseTelemetryAlert
@@ -123,7 +112,6 @@ export function useEvents() {
     toasts,
     dismissToast,
     incidentSignal,
-    lastIncidentEvent,
     telemetryAlert,
     detectorStatus,
     detectorError,

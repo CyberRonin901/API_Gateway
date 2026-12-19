@@ -1,13 +1,15 @@
 import { AlertCircle, Clock, Loader2, RotateCcw, Search } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { formatDateTime, getLogs } from '../api/client.js'
+import { getLogs } from '../api/client.js'
 import {
+  formatDateTime,
   getLocalTimeZoneLabel,
   logKey,
   parseLocalDateTimeToIso,
   toLocalDateTimeValue,
-} from '../utils/logFormat.js'
+} from '../utils/format.js'
 import LogEntryRow from './LogEntryRow.jsx'
+import LogFilterControls from './LogFilterControls.jsx'
 
 const LEVELS = ['ALL', 'FATAL', 'ERROR', 'WARN', 'INFO', 'DEBUG', 'TRACE']
 const STATUS_OPTIONS = ['ALL', '5xx', '4xx', '3xx', '2xx', 'custom']
@@ -23,6 +25,21 @@ const RELATIVE_PRESETS = [
 
 const MAX_ABSOLUTE_RANGE_MS = 7 * 86_400 * 1000
 const DEFAULT_OFFSET_MS = 15 * 60 * 1000
+
+const DEFAULT_FILTERS = {
+  rangeMode: 'relative',
+  relativeValue: '15',
+  relativeUnit: 'm',
+  startInput: '',
+  endInput: '',
+  routeFilter: '',
+  customRoute: '',
+  levelFilter: 'ALL',
+  statusOption: 'ALL',
+  customStatus: '',
+  limit: 100,
+  direction: 'backward',
+}
 
 function computeRelativeOffsetMs(rawValue, unit) {
   const num = Number.parseInt(String(rawValue).trim(), 10)
@@ -41,37 +58,74 @@ function computeShowDate(data) {
   return startDate.toDateString() !== endDate.toDateString() || startDate.toDateString() !== todayStr
 }
 
+function validateTimeRange(f) {
+  if (f.rangeMode === 'relative') {
+    const clean = String(f.relativeValue).trim()
+    const num = /^\d+$/.test(clean) ? Number.parseInt(clean, 10) : NaN
+    const max = f.relativeUnit === 'm' ? 1440 : 24
+    if (!Number.isInteger(num) || num < 1 || num > max) {
+      return {
+        error: {
+          field: 'relative',
+          message:
+            f.relativeUnit === 'm'
+              ? 'Enter a whole number between 1 and 1440 minutes.'
+              : 'Enter a whole number between 1 and 24 hours.',
+        },
+      }
+    }
+    return { params: { window: `${num}${f.relativeUnit}` } }
+  }
+
+  const startIso = parseLocalDateTimeToIso(f.startInput)
+  if (!startIso) {
+    return { error: { field: 'start', message: 'Enter a valid start date and time.' } }
+  }
+  const endIso = parseLocalDateTimeToIso(f.endInput)
+  if (!endIso) {
+    return { error: { field: 'end', message: 'Enter a valid end date and time.' } }
+  }
+  const startMs = Date.parse(startIso)
+  const endMs = Date.parse(endIso)
+  if (startMs >= endMs) {
+    return { error: { field: 'start', message: 'Start time must be earlier than end time.' } }
+  }
+  if (endMs - startMs > MAX_ABSOLUTE_RANGE_MS) {
+    return { error: { field: 'end', message: 'Time range cannot exceed 7 days.' } }
+  }
+  return { params: { start: startIso, end: endIso } }
+}
+
+const INITIAL_QUERY = {
+  id: 0,
+  params: {
+    limit: DEFAULT_FILTERS.limit,
+    window: `${DEFAULT_FILTERS.relativeValue}${DEFAULT_FILTERS.relativeUnit}`,
+    direction: DEFAULT_FILTERS.direction,
+  },
+}
+
 export default function QueryLogsTab({ knownRoutes = [] }) {
-  const [rangeMode, setRangeMode] = useState('relative')
-  const [relativeValue, setRelativeValue] = useState('15')
-  const [relativeUnit, setRelativeUnit] = useState('m')
-  const [startInput, setStartInput] = useState('')
-  const [endInput, setEndInput] = useState('')
-
-  const [routeFilter, setRouteFilter] = useState('')
-  const [customRoute, setCustomRoute] = useState('')
-  const [levelFilter, setLevelFilter] = useState('ALL')
-  const [statusOption, setStatusOption] = useState('ALL')
-  const [customStatus, setCustomStatus] = useState('')
-  const [limit, setLimit] = useState(100)
-  const [direction, setDirection] = useState('backward')
-
+  const [filters, setFilters] = useState(DEFAULT_FILTERS)
+  const [activeQuery, setActiveQuery] = useState(INITIAL_QUERY)
+  const [loadedQueryId, setLoadedQueryId] = useState(-1)
   const [result, setResult] = useState(null)
   const [showDate, setShowDate] = useState(false)
-  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [fieldError, setFieldError] = useState(null)
   const [expandedKey, setExpandedKey] = useState(null)
 
-  const abortRef = useRef(null)
   const relativeInputRef = useRef(null)
   const startInputRef = useRef(null)
   const endInputRef = useRef(null)
 
+  const loading = loadedQueryId !== activeQuery.id
   const tzLabel = useMemo(() => getLocalTimeZoneLabel(), [])
 
-  const effectiveRoute = routeFilter === '__custom__' ? customRoute.trim() : routeFilter
-  const effectiveStatus = statusOption === 'custom' ? customStatus.trim() : statusOption
+  const effectiveRoute =
+    filters.routeFilter === '__custom__' ? filters.customRoute.trim() : filters.routeFilter
+  const effectiveStatus =
+    filters.statusOption === 'custom' ? filters.customStatus.trim() : filters.statusOption
 
   const routeOptions = useMemo(() => {
     const set = new Set(knownRoutes)
@@ -82,219 +136,111 @@ export default function QueryLogsTab({ knownRoutes = [] }) {
   }, [knownRoutes, result])
 
   const hasActiveFilters = Boolean(
-    effectiveRoute || levelFilter !== 'ALL' || (effectiveStatus && effectiveStatus !== 'ALL'),
+    effectiveRoute ||
+      filters.levelFilter !== 'ALL' ||
+      (effectiveStatus && effectiveStatus !== 'ALL'),
   )
 
-  const runQuery = async (overrides = {}) => {
-    const mode = overrides.rangeMode ?? rangeMode
-    const relVal = overrides.relativeValue ?? relativeValue
-    const relUnit = overrides.relativeUnit ?? relativeUnit
-    const sIn = overrides.startInput ?? startInput
-    const eIn = overrides.endInput ?? endInput
-    const rFilter = overrides.routeFilter ?? routeFilter
-    const cRoute = overrides.customRoute ?? customRoute
-    const lvl = overrides.levelFilter ?? levelFilter
-    const stOpt = overrides.statusOption ?? statusOption
-    const cStatus = overrides.customStatus ?? customStatus
-    const lim = overrides.limit ?? limit
-    const dir = overrides.direction ?? direction
-
-    const resolvedRoute = rFilter === '__custom__' ? cRoute.trim() : rFilter
-    const resolvedStatus = stOpt === 'custom' ? cStatus.trim() : stOpt
-
-    let windowParam
-    let startParam
-    let endParam
-
-    if (mode === 'relative') {
-      const clean = String(relVal).trim()
-      const num = /^\d+$/.test(clean) ? Number.parseInt(clean, 10) : NaN
-      const max = relUnit === 'm' ? 1440 : 24
-      if (!Number.isInteger(num) || num < 1 || num > max) {
-        setFieldError({
-          field: 'relative',
-          message:
-            relUnit === 'm'
-              ? 'Enter a whole number between 1 and 1440 minutes.'
-              : 'Enter a whole number between 1 and 24 hours.',
-        })
-        relativeInputRef.current?.focus()
-        return
-      }
-      windowParam = `${num}${relUnit}`
-    } else {
-      const startIso = parseLocalDateTimeToIso(sIn)
-      if (!startIso) {
-        setFieldError({
-          field: 'start',
-          message: 'Enter a valid start date and time.',
-        })
-        startInputRef.current?.focus()
-        return
-      }
-      const endIso = parseLocalDateTimeToIso(eIn)
-      if (!endIso) {
-        setFieldError({
-          field: 'end',
-          message: 'Enter a valid end date and time.',
-        })
-        endInputRef.current?.focus()
-        return
-      }
-      const startMs = new Date(startIso).getTime()
-      const endMs = new Date(endIso).getTime()
-      if (startMs >= endMs) {
-        setFieldError({
-          field: 'start',
-          message: 'Start time must be earlier than end time.',
-        })
-        startInputRef.current?.focus()
-        return
-      }
-      if (endMs - startMs > MAX_ABSOLUTE_RANGE_MS) {
-        setFieldError({
-          field: 'end',
-          message: 'Time range cannot exceed 7 days.',
-        })
-        endInputRef.current?.focus()
-        return
-      }
-      startParam = startIso
-      endParam = endIso
-    }
-
-    abortRef.current?.abort()
-    const controller = new AbortController()
-    abortRef.current = controller
-
-    setFieldError(null)
-    setError('')
-    setLoading(true)
-    setExpandedKey(null)
-
-    try {
-      const data = await getLogs({
-        route: resolvedRoute || undefined,
-        level: lvl,
-        status: resolvedStatus,
-        limit: lim,
-        window: windowParam,
-        start: startParam,
-        end: endParam,
-        direction: dir,
-        signal: controller.signal,
-      })
-      if (abortRef.current !== controller) return
-      setResult(data)
-      setShowDate(computeShowDate(data))
-      setLoading(false)
-    } catch (err) {
-      if (err?.name === 'AbortError' || abortRef.current !== controller) return
-      setError(err?.message || 'Unable to query logs. Check your connection and try again.')
-      setLoading(false)
-    }
-  }
+  const updateFilters = (patch) => setFilters((prev) => ({ ...prev, ...patch }))
 
   useEffect(() => {
     const controller = new AbortController()
-    abortRef.current = controller
-
-    const loadInitial = async () => {
-      try {
-        const data = await getLogs({
-          limit: 100,
-          window: '15m',
-          direction: 'backward',
-          signal: controller.signal,
-        })
-        if (abortRef.current !== controller) return
+    getLogs({ ...activeQuery.params, signal: controller.signal })
+      .then((data) => {
         setResult(data)
         setShowDate(computeShowDate(data))
         setError('')
-        setLoading(false)
-      } catch (err) {
-        if (err?.name === 'AbortError' || abortRef.current !== controller) return
+      })
+      .catch((err) => {
+        if (err?.name === 'AbortError') return
         setError(err?.message || 'Unable to query logs. Check your connection and try again.')
-        setLoading(false)
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadedQueryId(activeQuery.id)
+      })
+    return () => controller.abort()
+  }, [activeQuery])
+
+  const runQuery = (nextFilters) => {
+    const validation = validateTimeRange(nextFilters)
+    if (validation.error) {
+      setFieldError(validation.error)
+      const refMap = {
+        relative: relativeInputRef,
+        start: startInputRef,
+        end: endInputRef,
       }
+      refMap[validation.error.field]?.current?.focus()
+      return
     }
 
-    void loadInitial()
-    return () => {
-      controller.abort()
-    }
-  }, [])
+    const resolvedRoute =
+      nextFilters.routeFilter === '__custom__'
+        ? nextFilters.customRoute.trim()
+        : nextFilters.routeFilter
+    const resolvedStatus =
+      nextFilters.statusOption === 'custom'
+        ? nextFilters.customStatus.trim()
+        : nextFilters.statusOption
+
+    setFieldError(null)
+    setError('')
+    setExpandedKey(null)
+    setActiveQuery((prev) => ({
+      id: prev.id + 1,
+      params: {
+        route: resolvedRoute || undefined,
+        level: nextFilters.levelFilter,
+        status: resolvedStatus,
+        limit: nextFilters.limit,
+        direction: nextFilters.direction,
+        ...validation.params,
+      },
+    }))
+  }
 
   const handleModeSwitch = (nextMode) => {
-    if (nextMode === rangeMode) return
+    if (nextMode === filters.rangeMode) return
     setFieldError(null)
-    if (nextMode === 'absolute' && !startInput && !endInput) {
+    const patch = { rangeMode: nextMode }
+    if (nextMode === 'absolute' && !filters.startInput && !filters.endInput) {
       const now = new Date()
-      const offsetMs = computeRelativeOffsetMs(relativeValue, relativeUnit)
-      setEndInput(toLocalDateTimeValue(now))
-      setStartInput(toLocalDateTimeValue(new Date(now.getTime() - offsetMs)))
+      const offsetMs = computeRelativeOffsetMs(filters.relativeValue, filters.relativeUnit)
+      patch.endInput = toLocalDateTimeValue(now)
+      patch.startInput = toLocalDateTimeValue(new Date(now.getTime() - offsetMs))
     }
-    setRangeMode(nextMode)
+    updateFilters(patch)
   }
 
   const handlePresetClick = (preset) => {
-    setRangeMode('relative')
-    setRelativeValue(preset.value)
-    setRelativeUnit(preset.unit)
-    setFieldError(null)
-    void runQuery({
+    const next = {
+      ...filters,
       rangeMode: 'relative',
       relativeValue: preset.value,
       relativeUnit: preset.unit,
-    })
-  }
-
-  const handleSubmit = (e) => {
-    e.preventDefault()
-    void runQuery()
+    }
+    setFilters(next)
+    setFieldError(null)
+    runQuery(next)
   }
 
   const handleReset = () => {
-    setRangeMode('relative')
-    setRelativeValue('15')
-    setRelativeUnit('m')
-    setStartInput('')
-    setEndInput('')
-    setRouteFilter('')
-    setCustomRoute('')
-    setLevelFilter('ALL')
-    setStatusOption('ALL')
-    setCustomStatus('')
-    setLimit(100)
-    setDirection('backward')
+    setFilters(DEFAULT_FILTERS)
     setFieldError(null)
-    void runQuery({
-      rangeMode: 'relative',
-      relativeValue: '15',
-      relativeUnit: 'm',
-      routeFilter: '',
-      customRoute: '',
-      levelFilter: 'ALL',
-      statusOption: 'ALL',
-      customStatus: '',
-      limit: 100,
-      direction: 'backward',
-    })
+    runQuery(DEFAULT_FILTERS)
   }
 
   const handleClearFilters = () => {
-    setRouteFilter('')
-    setCustomRoute('')
-    setLevelFilter('ALL')
-    setStatusOption('ALL')
-    setCustomStatus('')
-    void runQuery({
+    const next = {
+      ...filters,
       routeFilter: '',
       customRoute: '',
       levelFilter: 'ALL',
       statusOption: 'ALL',
       customStatus: '',
-    })
+    }
+    setFilters(next)
+    runQuery(next)
   }
 
   const logs = Array.isArray(result?.logs) ? result.logs : []
@@ -302,7 +248,10 @@ export default function QueryLogsTab({ knownRoutes = [] }) {
   return (
     <div className="space-y-3">
       <form
-        onSubmit={handleSubmit}
+        onSubmit={(e) => {
+          e.preventDefault()
+          runQuery(filters)
+        }}
         noValidate
         className="surface-card space-y-3 rounded-xl bg-white p-3.5 dark:bg-zinc-900"
       >
@@ -311,10 +260,10 @@ export default function QueryLogsTab({ knownRoutes = [] }) {
             <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-zinc-800 dark:bg-zinc-950">
               <button
                 type="button"
-                aria-pressed={rangeMode === 'relative'}
+                aria-pressed={filters.rangeMode === 'relative'}
                 onClick={() => handleModeSwitch('relative')}
                 className={`tap-clean rounded px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
-                  rangeMode === 'relative'
+                  filters.rangeMode === 'relative'
                     ? 'bg-white text-slate-900 shadow-xs dark:bg-zinc-800 dark:text-zinc-100'
                     : 'text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100'
                 }`}
@@ -323,10 +272,10 @@ export default function QueryLogsTab({ knownRoutes = [] }) {
               </button>
               <button
                 type="button"
-                aria-pressed={rangeMode === 'absolute'}
+                aria-pressed={filters.rangeMode === 'absolute'}
                 onClick={() => handleModeSwitch('absolute')}
                 className={`tap-clean rounded px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
-                  rangeMode === 'absolute'
+                  filters.rangeMode === 'absolute'
                     ? 'bg-white text-slate-900 shadow-xs dark:bg-zinc-800 dark:text-zinc-100'
                     : 'text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100'
                 }`}
@@ -335,12 +284,17 @@ export default function QueryLogsTab({ knownRoutes = [] }) {
               </button>
             </div>
 
-            {rangeMode === 'relative' ? (
+            {filters.rangeMode === 'relative' ? (
               <div className="flex flex-wrap items-center gap-2">
-                <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Quick time presets">
+                <div
+                  className="flex flex-wrap items-center gap-1"
+                  role="group"
+                  aria-label="Quick time presets"
+                >
                   {RELATIVE_PRESETS.map((preset) => {
                     const isActive =
-                      relativeValue.trim() === preset.value && relativeUnit === preset.unit
+                      filters.relativeValue.trim() === preset.value &&
+                      filters.relativeUnit === preset.unit
                     return (
                       <button
                         key={preset.label}
@@ -371,11 +325,11 @@ export default function QueryLogsTab({ knownRoutes = [] }) {
                     id="query-relative-value"
                     type="number"
                     min={1}
-                    max={relativeUnit === 'm' ? 1440 : 24}
+                    max={filters.relativeUnit === 'm' ? 1440 : 24}
                     inputMode="numeric"
-                    value={relativeValue}
+                    value={filters.relativeValue}
                     onChange={(e) => {
-                      setRelativeValue(e.target.value)
+                      updateFilters({ relativeValue: e.target.value })
                       if (fieldError?.field === 'relative') setFieldError(null)
                     }}
                     aria-invalid={fieldError?.field === 'relative' ? 'true' : undefined}
@@ -386,9 +340,9 @@ export default function QueryLogsTab({ knownRoutes = [] }) {
                   />
                   <select
                     aria-label="Relative time unit"
-                    value={relativeUnit}
+                    value={filters.relativeUnit}
                     onChange={(e) => {
-                      setRelativeUnit(e.target.value)
+                      updateFilters({ relativeUnit: e.target.value })
                       if (fieldError?.field === 'relative') setFieldError(null)
                     }}
                     className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-base font-medium text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-sky-500 sm:text-xs dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
@@ -406,9 +360,9 @@ export default function QueryLogsTab({ knownRoutes = [] }) {
                     ref={startInputRef}
                     type="datetime-local"
                     step="1"
-                    value={startInput}
+                    value={filters.startInput}
                     onChange={(e) => {
-                      setStartInput(e.target.value)
+                      updateFilters({ startInput: e.target.value })
                       if (fieldError?.field === 'start') setFieldError(null)
                     }}
                     aria-invalid={fieldError?.field === 'start' ? 'true' : undefined}
@@ -424,9 +378,9 @@ export default function QueryLogsTab({ knownRoutes = [] }) {
                       ref={endInputRef}
                       type="datetime-local"
                       step="1"
-                      value={endInput}
+                      value={filters.endInput}
                       onChange={(e) => {
-                        setEndInput(e.target.value)
+                        updateFilters({ endInput: e.target.value })
                         if (fieldError?.field === 'end') setFieldError(null)
                       }}
                       aria-invalid={fieldError?.field === 'end' ? 'true' : undefined}
@@ -439,7 +393,7 @@ export default function QueryLogsTab({ knownRoutes = [] }) {
                   <button
                     type="button"
                     onClick={() => {
-                      setEndInput(toLocalDateTimeValue(new Date()))
+                      updateFilters({ endInput: toLocalDateTimeValue(new Date()) })
                       if (fieldError?.field === 'end') setFieldError(null)
                     }}
                     className="tap-clean rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-800"
@@ -465,80 +419,19 @@ export default function QueryLogsTab({ knownRoutes = [] }) {
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <div className="flex flex-wrap items-center gap-2.5">
-            <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-zinc-400">
-              <span>Route</span>
-              <select
-                value={routeFilter}
-                onChange={(e) => setRouteFilter(e.target.value)}
-                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-base font-medium text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-sky-500 sm:text-xs dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
-              >
-                <option value="">All routes</option>
-                {routeOptions.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-                <option value="__custom__">Custom route…</option>
-              </select>
-            </label>
-
-            {routeFilter === '__custom__' && (
-              <input
-                type="text"
-                value={customRoute}
-                onChange={(e) => setCustomRoute(e.target.value)}
-                placeholder="SERVICE-A"
-                aria-label="Custom route filter"
-                className="w-32 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-sky-500 sm:text-xs dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
-              />
-            )}
-
-            <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-zinc-400">
-              <span>Level</span>
-              <select
-                value={levelFilter}
-                onChange={(e) => setLevelFilter(e.target.value)}
-                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-base font-medium text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-sky-500 sm:text-xs dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
-              >
-                {LEVELS.map((lvl) => (
-                  <option key={lvl} value={lvl}>
-                    {lvl}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-zinc-400">
-              <span>Status</span>
-              <select
-                value={statusOption}
-                onChange={(e) => setStatusOption(e.target.value)}
-                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-base font-medium text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-sky-500 sm:text-xs dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
-              >
-                {STATUS_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt === 'custom' ? 'Custom code…' : opt}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            {statusOption === 'custom' && (
-              <input
-                type="text"
-                value={customStatus}
-                onChange={(e) => setCustomStatus(e.target.value)}
-                placeholder="503"
-                aria-label="Custom HTTP status filter"
-                className="w-24 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-sky-500 sm:text-xs dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
-              />
-            )}
+            <LogFilterControls
+              filters={filters}
+              onChange={updateFilters}
+              routeOptions={routeOptions}
+              levels={LEVELS}
+              statusOptions={STATUS_OPTIONS}
+            />
 
             <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-zinc-400">
               <span>Limit</span>
               <select
-                value={limit}
-                onChange={(e) => setLimit(Number(e.target.value))}
+                value={filters.limit}
+                onChange={(e) => updateFilters({ limit: Number(e.target.value) })}
                 className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-base font-medium tabular-nums text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-sky-500 sm:text-xs dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
               >
                 {LIMIT_OPTIONS.map((opt) => (
@@ -552,8 +445,8 @@ export default function QueryLogsTab({ knownRoutes = [] }) {
             <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-zinc-400">
               <span>Order</span>
               <select
-                value={direction}
-                onChange={(e) => setDirection(e.target.value)}
+                value={filters.direction}
+                onChange={(e) => updateFilters({ direction: e.target.value })}
                 className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-base font-medium text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-sky-500 sm:text-xs dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
               >
                 <option value="backward">Newest first</option>
@@ -639,7 +532,7 @@ export default function QueryLogsTab({ knownRoutes = [] }) {
               <p className="max-w-md text-xs text-slate-600 dark:text-zinc-400">{error}</p>
               <button
                 type="button"
-                onClick={() => void runQuery()}
+                onClick={() => runQuery(filters)}
                 className="tap-clean rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
               >
                 Retry

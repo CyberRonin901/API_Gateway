@@ -7,16 +7,15 @@
     0px 0px 0px 1px oklch(0 0 0 / 0.07),
     0px 1px 2px -1px oklch(0 0 0 / 0.06),
     0px 2px 4px 0px oklch(0 0 0 / 0.04);
-  --shadow-border-hover:
-    0px 0px 0px 1px oklch(0 0 0 / 0.12),
-    0px 1px 2px -1px oklch(0 0 0 / 0.08),
-    0px 2px 6px 0px oklch(0 0 0 / 0.06);
+}
+
+html {
+  scroll-padding-block-start: 4rem;
 }
 
 .dark {
   color-scheme: dark;
   --shadow-border: 0 0 0 1px oklch(1 0 0 / 0.08);
-  --shadow-border-hover: 0 0 0 1px oklch(1 0 0 / 0.14);
 }
 
 body {
@@ -44,13 +43,6 @@ body {
 .surface-card {
   border: 1px solid transparent;
   box-shadow: var(--shadow-border);
-  transition: box-shadow 150ms ease-out;
-}
-
-@media (hover: hover) {
-  .surface-card-interactive:hover {
-    box-shadow: var(--shadow-border-hover);
-  }
 }
 
 .tap-clean {

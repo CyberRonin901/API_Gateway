@@ -1,20 +1,46 @@
 import { ArrowDown, Pause, Play, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { subscribeLogs } from '../api/sse.js'
-import { logKey } from '../utils/logFormat.js'
+import { logKey } from '../utils/format.js'
 import LogEntryRow from './LogEntryRow.jsx'
+import LogFilterControls from './LogFilterControls.jsx'
 
 const MAX_LOGS = 500
 const LEVELS = ['ALL', 'ERROR', 'WARN', 'INFO', 'DEBUG']
 const STATUS_OPTIONS = ['ALL', '5xx', '4xx', '2xx', 'custom']
 
-export default function LiveLogsTab({ knownRoutes = [] }) {
-  const [routeFilter, setRouteFilter] = useState('')
-  const [customRoute, setCustomRoute] = useState('')
-  const [levelFilter, setLevelFilter] = useState('ALL')
-  const [statusOption, setStatusOption] = useState('ALL')
-  const [customStatus, setCustomStatus] = useState('')
+const INITIAL_FILTERS = {
+  routeFilter: '',
+  customRoute: '',
+  levelFilter: 'ALL',
+  statusOption: 'ALL',
+  customStatus: '',
+}
 
+function getStatusPill(paused, bufferedCount, connectionState) {
+  if (paused) {
+    return {
+      dot: 'bg-amber-500',
+      label: bufferedCount > 0 ? `Paused (+${bufferedCount} buffered)` : 'Paused',
+      classes: 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300',
+    }
+  }
+  if (connectionState === 'live') {
+    return {
+      dot: 'bg-emerald-500',
+      label: 'Live',
+      classes: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+    }
+  }
+  return {
+    dot: 'bg-amber-500',
+    label: connectionState === 'connecting' ? 'Connecting' : 'Reconnecting',
+    classes: 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300',
+  }
+}
+
+export default function LiveLogsTab({ knownRoutes = [] }) {
+  const [filters, setFilters] = useState(INITIAL_FILTERS)
   const [logs, setLogs] = useState([])
   const [paused, setPaused] = useState(false)
   const [bufferedCount, setBufferedCount] = useState(0)
@@ -27,11 +53,14 @@ export default function LiveLogsTab({ knownRoutes = [] }) {
   const seenKeysRef = useRef(new Set())
   const containerRef = useRef(null)
 
-  const effectiveRoute = routeFilter === '__custom__' ? customRoute.trim() : routeFilter
-  const effectiveStatus = statusOption === 'custom' ? customStatus.trim() : statusOption
-  const filterKey = `${effectiveRoute}|${levelFilter}|${effectiveStatus}`
-  const connectionState =
-    streamStatus.key === filterKey ? streamStatus.state : 'connecting'
+  const effectiveRoute =
+    filters.routeFilter === '__custom__' ? filters.customRoute.trim() : filters.routeFilter
+  const effectiveStatus =
+    filters.statusOption === 'custom' ? filters.customStatus.trim() : filters.statusOption
+  const filterKey = `${effectiveRoute}|${filters.levelFilter}|${effectiveStatus}`
+  const connectionState = streamStatus.key === filterKey ? streamStatus.state : 'connecting'
+
+  const updateFilters = (patch) => setFilters((prev) => ({ ...prev, ...patch }))
 
   const routeOptions = useMemo(() => {
     const set = new Set(knownRoutes)
@@ -42,9 +71,9 @@ export default function LiveLogsTab({ knownRoutes = [] }) {
   }, [knownRoutes, logs])
 
   useEffect(() => {
-    const unsubscribe = subscribeLogs({
+    return subscribeLogs({
       route: effectiveRoute || undefined,
-      level: levelFilter,
+      level: filters.levelFilter,
       status: effectiveStatus,
       onOpen: () => setStreamStatus({ key: filterKey, state: 'live' }),
       onError: () => setStreamStatus({ key: filterKey, state: 'reconnecting' }),
@@ -59,8 +88,7 @@ export default function LiveLogsTab({ knownRoutes = [] }) {
         if (fresh.length === 0) return
 
         if (seenKeysRef.current.size > MAX_LOGS * 3) {
-          const keep = Array.from(seenKeysRef.current).slice(-MAX_LOGS * 2)
-          seenKeysRef.current = new Set(keep)
+          seenKeysRef.current = new Set(Array.from(seenKeysRef.current).slice(-MAX_LOGS * 2))
         }
 
         if (pausedRef.current) {
@@ -72,24 +100,17 @@ export default function LiveLogsTab({ knownRoutes = [] }) {
         setLogs((prev) => [...prev, ...fresh].slice(-MAX_LOGS))
       },
     })
-
-    return () => {
-      unsubscribe()
-    }
-  }, [effectiveRoute, levelFilter, effectiveStatus, filterKey])
+  }, [effectiveRoute, filters.levelFilter, effectiveStatus, filterKey])
 
   useEffect(() => {
-    if (!autoScroll || paused) return
-    const el = containerRef.current
-    if (!el) return
-    el.scrollTop = el.scrollHeight
+    if (!autoScroll || paused || !containerRef.current) return
+    containerRef.current.scrollTop = containerRef.current.scrollHeight
   }, [logs, autoScroll, paused])
 
   const handleScroll = () => {
     const el = containerRef.current
     if (!el) return
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-    setAutoScroll(distanceFromBottom < 36)
+    setAutoScroll(el.scrollHeight - el.scrollTop - el.clientHeight < 36)
   }
 
   const handleTogglePause = () => {
@@ -117,32 +138,12 @@ export default function LiveLogsTab({ knownRoutes = [] }) {
   }
 
   const jumpToLatest = () => {
-    const el = containerRef.current
-    if (!el) return
-    el.scrollTop = el.scrollHeight
+    if (!containerRef.current) return
+    containerRef.current.scrollTop = containerRef.current.scrollHeight
     setAutoScroll(true)
   }
 
-  const statusPill = paused
-    ? {
-        dot: 'bg-amber-500',
-        label: bufferedCount > 0 ? `Paused (+${bufferedCount} buffered)` : 'Paused',
-        classes:
-          'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300',
-      }
-    : connectionState === 'live'
-      ? {
-          dot: 'bg-emerald-500',
-          label: 'Live',
-          classes:
-            'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-        }
-      : {
-          dot: 'bg-amber-500',
-          label: 'Reconnecting',
-          classes:
-            'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300',
-        }
+  const statusPill = getStatusPill(paused, bufferedCount, connectionState)
 
   return (
     <div className="space-y-3">
@@ -151,78 +152,17 @@ export default function LiveLogsTab({ knownRoutes = [] }) {
           <span
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium tabular-nums ${statusPill.classes}`}
           >
-            <span className={`h-1.5 w-1.5 rounded-full ${statusPill.dot}`} />
+            <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${statusPill.dot}`} />
             {statusPill.label}
           </span>
 
-          <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-zinc-400">
-            <span>Route</span>
-            <select
-              value={routeFilter}
-              onChange={(e) => setRouteFilter(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-900 focus:border-sky-500 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
-            >
-              <option value="">All routes</option>
-              {routeOptions.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-              <option value="__custom__">Custom route...</option>
-            </select>
-          </label>
-
-          {routeFilter === '__custom__' && (
-            <input
-              type="text"
-              value={customRoute}
-              onChange={(e) => setCustomRoute(e.target.value)}
-              placeholder="route-id"
-              aria-label="Custom route filter"
-              className="w-32 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
-            />
-          )}
-
-          <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-zinc-400">
-            <span>Level</span>
-            <select
-              value={levelFilter}
-              onChange={(e) => setLevelFilter(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-900 focus:border-sky-500 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
-            >
-              {LEVELS.map((lvl) => (
-                <option key={lvl} value={lvl}>
-                  {lvl}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-zinc-400">
-            <span>Status</span>
-            <select
-              value={statusOption}
-              onChange={(e) => setStatusOption(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-900 focus:border-sky-500 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
-            >
-              {STATUS_OPTIONS.map((opt) => (
-                <option key={opt} value={opt}>
-                  {opt === 'custom' ? 'Custom code...' : opt}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {statusOption === 'custom' && (
-            <input
-              type="text"
-              value={customStatus}
-              onChange={(e) => setCustomStatus(e.target.value)}
-              placeholder="e.g. 503"
-              aria-label="Custom HTTP status filter"
-              className="w-24 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
-            />
-          )}
+          <LogFilterControls
+            filters={filters}
+            onChange={updateFilters}
+            routeOptions={routeOptions}
+            levels={LEVELS}
+            statusOptions={STATUS_OPTIONS}
+          />
         </div>
 
         <div className="flex items-center gap-2">
@@ -237,12 +177,12 @@ export default function LiveLogsTab({ knownRoutes = [] }) {
           >
             {paused ? (
               <>
-                <Play size={13} strokeWidth={2} absoluteStrokeWidth />
+                <Play size={13} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
                 Resume
               </>
             ) : (
               <>
-                <Pause size={13} strokeWidth={2} absoluteStrokeWidth />
+                <Pause size={13} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
                 Pause
               </>
             )}
@@ -253,7 +193,7 @@ export default function LiveLogsTab({ knownRoutes = [] }) {
             onClick={handleClear}
             className="tap-clean inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white ps-2.5 pe-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-800"
           >
-            <Trash2 size={13} strokeWidth={2} absoluteStrokeWidth />
+            <Trash2 size={13} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
             Clear
           </button>
         </div>
@@ -293,7 +233,7 @@ export default function LiveLogsTab({ knownRoutes = [] }) {
             onClick={jumpToLatest}
             className="tap-clean absolute right-4 bottom-4 inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-3 py-1.5 text-xs font-medium text-white shadow-lg hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
           >
-            <ArrowDown size={13} strokeWidth={2} absoluteStrokeWidth />
+            <ArrowDown size={13} strokeWidth={2} absoluteStrokeWidth aria-hidden="true" />
             Jump to latest
           </button>
         )}

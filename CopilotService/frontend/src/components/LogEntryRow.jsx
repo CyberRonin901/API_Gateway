@@ -1,20 +1,23 @@
 import { ChevronDown, ChevronRight } from 'lucide-react'
-import { formatDateTime } from '../api/client.js'
-import { formatLogTimestamp, statusClass } from '../utils/logFormat.js'
+import { formatDateTime, formatLogTimestamp, statusClass } from '../utils/format.js'
+
+const LEVEL_STYLES = {
+  ERROR: 'bg-rose-500/15 text-rose-700 dark:text-rose-300',
+  FATAL: 'bg-rose-500/15 text-rose-700 dark:text-rose-300',
+  WARN: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+  WARNING: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+  INFO: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
+}
+
+const DEFAULT_LEVEL_STYLE = 'bg-slate-200 text-slate-700 dark:bg-zinc-800 dark:text-zinc-300'
 
 function LevelBadge({ level }) {
   const upper = String(level || 'INFO').toUpperCase()
-  let classes = 'bg-slate-200 text-slate-700 dark:bg-zinc-800 dark:text-zinc-300'
-  if (upper === 'ERROR' || upper === 'FATAL') {
-    classes = 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-  } else if (upper === 'WARN' || upper === 'WARNING') {
-    classes = 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
-  } else if (upper === 'INFO') {
-    classes = 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-  }
   return (
     <span
-      className={`inline-block w-14 shrink-0 rounded px-1.5 py-0.5 text-center font-mono text-[11px] font-semibold ${classes}`}
+      className={`inline-block w-14 shrink-0 rounded px-1.5 py-0.5 text-center font-mono text-[11px] font-semibold ${
+        LEVEL_STYLES[upper] || DEFAULT_LEVEL_STYLE
+      }`}
     >
       {upper}
     </span>
@@ -23,6 +26,14 @@ function LevelBadge({ level }) {
 
 export default function LogEntryRow({ entry, isExpanded, onToggle, showDate = false }) {
   const methodPath = [entry.method, entry.path].filter(Boolean).join(' ')
+  const detailFields = [
+    ['timestamp', formatDateTime(entry.timestamp), true],
+    ['request_id', entry.request_id],
+    ['method & path', methodPath],
+    ['event', entry.event],
+    ['logger', entry.logger],
+    ['timestamp_ns', entry.timestamp_ns, true],
+  ]
 
   return (
     <div className="bg-white dark:bg-zinc-950">
@@ -66,40 +77,18 @@ export default function LogEntryRow({ entry, isExpanded, onToggle, showDate = fa
       {isExpanded && (
         <div className="space-y-2 border-t border-slate-100 bg-slate-50/80 px-8 py-3 dark:border-zinc-900 dark:bg-zinc-900/50">
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            <div>
-              <span className="text-[11px] text-slate-500 dark:text-zinc-400">timestamp</span>
-              <p className="break-all tabular-nums text-slate-900 dark:text-zinc-100">
-                {formatDateTime(entry.timestamp)}
-              </p>
-            </div>
-            <div>
-              <span className="text-[11px] text-slate-500 dark:text-zinc-400">request_id</span>
-              <p className="break-all text-slate-900 dark:text-zinc-100">
-                {entry.request_id || '—'}
-              </p>
-            </div>
-            <div>
-              <span className="text-[11px] text-slate-500 dark:text-zinc-400">method &amp; path</span>
-              <p className="break-all text-slate-900 dark:text-zinc-100">{methodPath || '—'}</p>
-            </div>
-            <div>
-              <span className="text-[11px] text-slate-500 dark:text-zinc-400">event</span>
-              <p className="break-all text-slate-900 dark:text-zinc-100">
-                {entry.event || '—'}
-              </p>
-            </div>
-            <div>
-              <span className="text-[11px] text-slate-500 dark:text-zinc-400">logger</span>
-              <p className="break-all text-slate-900 dark:text-zinc-100">
-                {entry.logger || '—'}
-              </p>
-            </div>
-            <div>
-              <span className="text-[11px] text-slate-500 dark:text-zinc-400">timestamp_ns</span>
-              <p className="break-all tabular-nums text-slate-900 dark:text-zinc-100">
-                {entry.timestamp_ns || '—'}
-              </p>
-            </div>
+            {detailFields.map(([label, value, tabular]) => (
+              <div key={label}>
+                <span className="text-[11px] text-slate-500 dark:text-zinc-400">{label}</span>
+                <p
+                  className={`break-all text-slate-900 dark:text-zinc-100 ${
+                    tabular ? 'tabular-nums' : ''
+                  }`}
+                >
+                  {value || '—'}
+                </p>
+              </div>
+            ))}
           </div>
           <div>
             <span className="text-[11px] text-slate-500 dark:text-zinc-400">raw</span>

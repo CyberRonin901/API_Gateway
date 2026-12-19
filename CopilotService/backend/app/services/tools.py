@@ -1,11 +1,6 @@
-"""Read-only pydantic-ai tools for the AI Operations Copilot (Phase 8.1)."""
-
-from __future__ import annotations
-
 import asyncio
-import functools
 import math
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -23,6 +18,7 @@ from app.services.metrics_service import (
     breaker_to_routes_map,
     build_promql,
     extract_vector,
+    parse_active_breakers,
     parse_cb_by_route,
     parse_route_values,
     pick_worse_cb_state,
@@ -43,15 +39,11 @@ _CB_TARGET_SAMPLES = 120
 
 
 class ToolResult(BaseModel):
-    """Shared envelope fields returned by every copilot tool."""
-
     has_data: bool
     error: str | None = None
 
 
 class RouteOverview(BaseModel):
-    """Aggregated gateway metrics for one route over [start, end]."""
-
     route: str
     request_count: float | None = None
     rps: float | None = None
@@ -63,16 +55,12 @@ class RouteOverview(BaseModel):
 
 
 class GatewayOverviewResult(ToolResult):
-    """All-route summary returned by get_gateway_overview."""
-
     start: str
     end: str
     routes: list[RouteOverview] = Field(default_factory=list)
 
 
 class LatencyBucket(BaseModel):
-    """Single downsampled latency percentile bucket."""
-
     timestamp: str
     p50_ms: float | None = None
     p95_ms: float | None = None
@@ -80,8 +68,6 @@ class LatencyBucket(BaseModel):
 
 
 class LatencyPercentilesResult(ToolResult):
-    """Summary and bucketed latency percentiles for a single route."""
-
     route: str
     start: str
     end: str
@@ -94,8 +80,6 @@ class LatencyPercentilesResult(ToolResult):
 
 
 class ErrorRateBucket(BaseModel):
-    """Single downsampled 5xx error-rate bucket."""
-
     timestamp: str
     error_rate: float | None = None
     error_5xx_count: float | None = None
@@ -103,8 +87,6 @@ class ErrorRateBucket(BaseModel):
 
 
 class ErrorRateResult(ToolResult):
-    """Summary and bucketed 5xx error rate for a single route."""
-
     route: str
     start: str
     end: str
@@ -117,16 +99,12 @@ class ErrorRateResult(ToolResult):
 
 
 class CircuitBreakerInterval(BaseModel):
-    """Contiguous time interval spent in a single circuit-breaker state."""
-
     state: str
     start: str
     end: str
 
 
 class CircuitBreakerHistory(BaseModel):
-    """Compressed state history for one breaker mapped to a route."""
-
     route: str
     breaker: str
     current_state: str
@@ -135,16 +113,12 @@ class CircuitBreakerHistory(BaseModel):
 
 
 class CircuitBreakerStatesResult(ToolResult):
-    """Circuit-breaker state history over [start, end]."""
-
     start: str
     end: str
     breakers: list[CircuitBreakerHistory] = Field(default_factory=list)
 
 
 class ToolLogEntry(BaseModel):
-    """Compact log entry returned to the LLM (omits raw JSON and nanosecond cursor)."""
-
     timestamp: str
     level: str | None = None
     route: str | None = None
@@ -159,8 +133,6 @@ class ToolLogEntry(BaseModel):
 
 
 class LogSearchResult(ToolResult):
-    """Bounded log search response returned by search_logs."""
-
     start: str
     end: str
     route: str | None = None
@@ -172,8 +144,6 @@ class LogSearchResult(ToolResult):
 
 
 class RunbookSearchToolResult(ToolResult):
-    """Runbook chunks returned by search_runbooks."""
-
     query: str
     chunks: list[RunbookSearchResult] = Field(default_factory=list)
 
@@ -192,11 +162,10 @@ class _TimeWindow:
 
 
 class ToolInputError(ValueError):
-    """Raised when caller-provided tool arguments fail validation."""
+    pass
 
 
 def _parse_utc_window(start: str, end: str) -> _TimeWindow:
-    """Validate explicit UTC ISO-8601 [start, end] bounds (max 24h), raising ToolInputError."""
     try:
         start_dt = parse_iso_utc(start)
         end_dt = parse_iso_utc(end)
@@ -224,7 +193,6 @@ def _parse_utc_window(start: str, end: str) -> _TimeWindow:
 
 
 def _validate_required_route(route: str) -> str:
-    """Validate a required route argument, raising ToolInputError on invalid input."""
     try:
         clean = validate_route(route)
     except ValueError as exc:
@@ -234,23 +202,7 @@ def _validate_required_route(route: str) -> str:
     return clean
 
 
-def _retry_on_input_error[**P, R](
-    fn: Callable[P, Awaitable[R]],
-) -> Callable[P, Awaitable[R]]:
-    """Translate caller ToolInputErrors from shared fetch_* helpers into ModelRetry."""
-
-    @functools.wraps(fn)
-    async def _wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-        try:
-            return await fn(*args, **kwargs)
-        except ToolInputError as exc:
-            raise ModelRetry(str(exc)) from exc
-
-    return _wrapper
-
-
 def _bucket_step_and_window(duration_seconds: int) -> tuple[int, int]:
-    """Pick a ~20-bucket step (s) and PromQL rate window (s) covering at least 60s."""
     step = max(_MIN_STEP_SECONDS, math.ceil(duration_seconds / _TARGET_METRIC_BUCKETS))
     return step, max(60, step)
 
@@ -272,7 +224,6 @@ def _extract_single_series(
     *,
     scale: float = 1.0,
 ) -> dict[float, float]:
-    """Extract {unix_ts: value * scale} from a single-route range query payload."""
     out: dict[float, float] = {}
     for item in extract_vector(payload):
         for ts, raw_val in item.get("values", []):
@@ -289,7 +240,6 @@ def _compute_error_rate_values(
     total_requests: float | None,
     err_5xx: float | None,
 ) -> tuple[float | None, float | None, float | None]:
-    """Return rounded (error_rate, error_5xx_count, total_requests)."""
     if total_requests is None:
         return None, _round_opt(err_5xx, 2), None
     if err_5xx is None:
@@ -315,7 +265,6 @@ def _compress_cb_history(
     end_results: list[dict[str, Any]] | None = None,
     end_ts: float | None = None,
 ) -> list[CircuitBreakerHistory]:
-    """Collapse Resilience4j breaker samples into contiguous state intervals."""
     by_breaker_ts: dict[str, dict[float, str]] = {}
     for item in range_results:
         labels = item.get("metric", {})
@@ -328,16 +277,7 @@ def _compress_cb_history(
             if ts_num is not None and to_float(raw_val) == 1.0:
                 ts_map[ts_num] = pick_worse_cb_state(ts_map.get(ts_num), str(state))
 
-    end_states: dict[str, str] = {}
-    for item in end_results or ():
-        labels = item.get("metric", {})
-        name, state = labels.get("name"), labels.get("state")
-        pair = item.get("value", [None, None])
-        val = to_float(pair[1] if len(pair) > 1 else None)
-        if name and state and val == 1.0:
-            key = str(name)
-            end_states[key] = pick_worse_cb_state(end_states.get(key), str(state))
-
+    end_states = parse_active_breakers(end_results or [])
     breaker_routes = breaker_to_routes_map()
     max_gap = step_seconds * 2
     histories: list[CircuitBreakerHistory] = []
@@ -345,8 +285,6 @@ def _compress_cb_history(
     for breaker in sorted(set(by_breaker_ts) | set(end_states)):
         ts_map = by_breaker_ts.get(breaker, {})
         end_state = end_states.get(breaker)
-        if not ts_map and end_state is None:
-            continue
 
         raw_intervals: list[tuple[str, float, float]] = []
         for ts_num in sorted(ts_map):
@@ -356,8 +294,7 @@ def _compress_cb_history(
                 and raw_intervals[-1][0] == state
                 and (ts_num - raw_intervals[-1][2]) <= max_gap
             ):
-                prev_state, start_ts, _ = raw_intervals[-1]
-                raw_intervals[-1] = (prev_state, start_ts, ts_num)
+                raw_intervals[-1] = (state, raw_intervals[-1][1], ts_num)
             else:
                 raw_intervals.append((state, ts_num, ts_num))
 
@@ -372,26 +309,19 @@ def _compress_cb_history(
             for state, start_ts, end_ts_iv in raw_intervals
         ]
 
-        if end_state is not None:
-            if not intervals and end_ts is not None:
-                end_iso = _ts_to_iso(end_ts)
-                intervals = [CircuitBreakerInterval(state=end_state, start=end_iso, end=end_iso)]
-            elif (
-                raw_intervals
-                and end_ts is not None
-                and end_ts > raw_intervals[-1][2]
-                and end_state != intervals[-1].state
-            ):
+        if end_state is not None and end_ts is not None:
+            needs_end = not intervals or (
+                end_ts > raw_intervals[-1][2] and end_state != intervals[-1].state
+            )
+            if needs_end:
                 end_iso = _ts_to_iso(end_ts)
                 intervals.append(
                     CircuitBreakerInterval(state=end_state, start=end_iso, end=end_iso)
                 )
-            current_state = end_state
-        else:
-            current_state = intervals[-1].state
 
-        had_open = any(iv.state in ("OPEN", "FORCED_OPEN") for iv in intervals) or (
-            current_state in ("OPEN", "FORCED_OPEN")
+        current_state = end_state if end_state is not None else intervals[-1].state
+        had_open = current_state in ("OPEN", "FORCED_OPEN") or any(
+            iv.state in ("OPEN", "FORCED_OPEN") for iv in intervals
         )
         for route in breaker_routes.get(breaker) or [breaker]:
             histories.append(
@@ -411,7 +341,6 @@ def _compress_cb_history(
 async def _gather_prom_queries(
     queries: dict[str, Coroutine[Any, Any, dict[str, Any]]],
 ) -> tuple[dict[str, dict[str, Any]], str | None]:
-    """Run named Prometheus queries concurrently, capturing upstream telemetry errors."""
     keys = list(queries)
     outcomes = await asyncio.gather(*queries.values(), return_exceptions=True)
 
@@ -432,22 +361,23 @@ async def fetch_gateway_overview(
     start: str,
     end: str,
 ) -> GatewayOverviewResult:
-    """Fetch per-route gateway traffic, latency, errors, and breakers over [start, end]."""
     win = _parse_utc_window(start, end)
-    promql_by_name = {
-        name: build_promql(name, window=win.summary_window)
-        for name in (
-            "request_count",
-            "throughput",
-            "error_rate",
-            "p95_latency",
-            "p99_latency",
-            "rate_limit_rejections",
-            "circuit_breaker_window",
-        )
-    }
+    metric_names = (
+        "request_count",
+        "throughput",
+        "error_rate",
+        "p95_latency",
+        "p99_latency",
+        "rate_limit_rejections",
+        "circuit_breaker_window",
+    )
     payloads, error = await _gather_prom_queries(
-        {name: services.prom.query(q, time=win.end_iso) for name, q in promql_by_name.items()}
+        {
+            name: services.prom.query(
+                build_promql(name, window=win.summary_window), time=win.end_iso
+            )
+            for name in metric_names
+        }
     )
 
     req_counts = parse_route_values(extract_vector(payloads.get("request_count", {})))
@@ -458,10 +388,9 @@ async def fetch_gateway_overview(
     rl_rejections = parse_route_values(extract_vector(payloads.get("rate_limit_rejections", {})))
     cb_states = parse_cb_by_route(extract_vector(payloads.get("circuit_breaker_window", {})))
 
-    all_routes: set[str] = set()
-    for mapping in (req_counts, throughput, error_rates, p95, p99, rl_rejections, cb_states):
-        all_routes.update(mapping.keys())
-
+    all_routes = sorted(
+        set().union(req_counts, throughput, error_rates, p95, p99, rl_rejections, cb_states)
+    )
     routes = [
         RouteOverview(
             route=route,
@@ -473,7 +402,7 @@ async def fetch_gateway_overview(
             rate_limit_rejections=_round_opt(rl_rejections.get(route), 2),
             circuit_breaker_state=cb_states.get(route),
         )
-        for route in sorted(all_routes)
+        for route in all_routes
     ]
 
     return GatewayOverviewResult(
@@ -485,7 +414,6 @@ async def fetch_gateway_overview(
     )
 
 
-@_retry_on_input_error
 async def get_gateway_overview(
     ctx: RunContext[AppServices],
     start: str,
@@ -497,7 +425,10 @@ async def get_gateway_overview(
         start: Inclusive UTC ISO-8601 start timestamp (e.g. '2026-01-01T12:00:00Z').
         end: Exclusive/evaluation UTC ISO-8601 end timestamp (max 24h after start).
     """
-    return await fetch_gateway_overview(ctx.deps, start, end)
+    try:
+        return await fetch_gateway_overview(ctx.deps, start, end)
+    except ToolInputError as exc:
+        raise ModelRetry(str(exc)) from exc
 
 
 async def fetch_latency_percentiles(
@@ -506,7 +437,6 @@ async def fetch_latency_percentiles(
     start: str,
     end: str,
 ) -> LatencyPercentilesResult:
-    """Fetch P50, P95, and P99 latency (ms) summary and time buckets for a route."""
     clean_route = _validate_required_route(route)
     win = _parse_utc_window(start, end)
     step, bucket_window_sec = _bucket_step_and_window(win.duration_seconds)
@@ -514,24 +444,18 @@ async def fetch_latency_percentiles(
     step_str = f"{step}s"
 
     percentiles = ("p50_latency", "p95_latency", "p99_latency")
-    summary_promql = {
-        m: build_promql(m, route=clean_route, window=win.summary_window) for m in percentiles
-    }
-    range_promql = {
-        m: build_promql(m, route=clean_route, window=bucket_window) for m in percentiles
-    }
-
-    queries: dict[str, Coroutine[Any, Any, dict[str, Any]]] = {
-        f"summary_{m}": services.prom.query(q, time=win.end_iso) for m, q in summary_promql.items()
-    }
-    queries.update(
-        {
-            f"range_{m}": services.prom.query_range(
-                q, start=win.start_iso, end=win.end_iso, step=step_str
-            )
-            for m, q in range_promql.items()
-        }
-    )
+    queries: dict[str, Coroutine[Any, Any, dict[str, Any]]] = {}
+    for m in percentiles:
+        queries[f"summary_{m}"] = services.prom.query(
+            build_promql(m, route=clean_route, window=win.summary_window),
+            time=win.end_iso,
+        )
+        queries[f"range_{m}"] = services.prom.query_range(
+            build_promql(m, route=clean_route, window=bucket_window),
+            start=win.start_iso,
+            end=win.end_iso,
+            step=step_str,
+        )
 
     payloads, error = await _gather_prom_queries(queries)
 
@@ -574,7 +498,6 @@ async def fetch_latency_percentiles(
     )
 
 
-@_retry_on_input_error
 async def get_latency_percentiles(
     ctx: RunContext[AppServices],
     route: str,
@@ -588,7 +511,10 @@ async def get_latency_percentiles(
         start: Inclusive UTC ISO-8601 start timestamp.
         end: UTC ISO-8601 end timestamp (max 24h after start).
     """
-    return await fetch_latency_percentiles(ctx.deps, route, start, end)
+    try:
+        return await fetch_latency_percentiles(ctx.deps, route, start, end)
+    except ToolInputError as exc:
+        raise ModelRetry(str(exc)) from exc
 
 
 async def fetch_error_rate(
@@ -597,27 +523,33 @@ async def fetch_error_rate(
     start: str,
     end: str,
 ) -> ErrorRateResult:
-    """Fetch 5xx error rate, 5xx count, and total requests for a route."""
     clean_route = _validate_required_route(route)
     win = _parse_utc_window(start, end)
     step, bucket_window_sec = _bucket_step_and_window(win.duration_seconds)
     bucket_window = f"{bucket_window_sec}s"
     step_str = f"{step}s"
 
-    q_sum_tot = build_promql("request_count", route=clean_route, window=win.summary_window)
-    q_sum_5xx = build_promql("error_5xx_count", route=clean_route, window=win.summary_window)
-    q_rng_tot = build_promql("request_count", route=clean_route, window=bucket_window)
-    q_rng_5xx = build_promql("error_5xx_count", route=clean_route, window=bucket_window)
-
     payloads, error = await _gather_prom_queries(
         {
-            "summary_total": services.prom.query(q_sum_tot, time=win.end_iso),
-            "summary_5xx": services.prom.query(q_sum_5xx, time=win.end_iso),
+            "summary_total": services.prom.query(
+                build_promql("request_count", route=clean_route, window=win.summary_window),
+                time=win.end_iso,
+            ),
+            "summary_5xx": services.prom.query(
+                build_promql("error_5xx_count", route=clean_route, window=win.summary_window),
+                time=win.end_iso,
+            ),
             "range_total": services.prom.query_range(
-                q_rng_tot, start=win.start_iso, end=win.end_iso, step=step_str
+                build_promql("request_count", route=clean_route, window=bucket_window),
+                start=win.start_iso,
+                end=win.end_iso,
+                step=step_str,
             ),
             "range_5xx": services.prom.query_range(
-                q_rng_5xx, start=win.start_iso, end=win.end_iso, step=step_str
+                build_promql("error_5xx_count", route=clean_route, window=bucket_window),
+                start=win.start_iso,
+                end=win.end_iso,
+                step=step_str,
             ),
         }
     )
@@ -668,7 +600,6 @@ async def fetch_error_rate(
     )
 
 
-@_retry_on_input_error
 async def get_error_rate(
     ctx: RunContext[AppServices],
     route: str,
@@ -682,7 +613,10 @@ async def get_error_rate(
         start: Inclusive UTC ISO-8601 start timestamp.
         end: UTC ISO-8601 end timestamp (max 24h after start).
     """
-    return await fetch_error_rate(ctx.deps, route, start, end)
+    try:
+        return await fetch_error_rate(ctx.deps, route, start, end)
+    except ToolInputError as exc:
+        raise ModelRetry(str(exc)) from exc
 
 
 async def fetch_circuit_breaker_states(
@@ -690,31 +624,33 @@ async def fetch_circuit_breaker_states(
     start: str,
     end: str,
 ) -> CircuitBreakerStatesResult:
-    """Fetch Resilience4j circuit-breaker state history over [start, end]."""
     win = _parse_utc_window(start, end)
     step = max(_MIN_STEP_SECONDS, math.ceil(win.duration_seconds / _CB_TARGET_SAMPLES))
     step_str = f"{step}s"
 
     if step <= _MIN_STEP_SECONDS:
-        q_instant = build_promql("circuit_breaker")
         payloads, error = await _gather_prom_queries(
             {
                 "range": services.prom.query_range(
-                    q_instant, start=win.start_iso, end=win.end_iso, step=step_str
+                    build_promql("circuit_breaker"),
+                    start=win.start_iso,
+                    end=win.end_iso,
+                    step=step_str,
                 )
             }
         )
         breakers = _compress_cb_history(extract_vector(payloads.get("range", {})), step)
     else:
         range_start_iso = (win.start_dt + timedelta(seconds=step)).isoformat()
-        q_win = build_promql("circuit_breaker_window", window=step_str)
-        q_end = build_promql("circuit_breaker")
         payloads, error = await _gather_prom_queries(
             {
                 "range": services.prom.query_range(
-                    q_win, start=range_start_iso, end=win.end_iso, step=step_str
+                    build_promql("circuit_breaker_window", window=step_str),
+                    start=range_start_iso,
+                    end=win.end_iso,
+                    step=step_str,
                 ),
-                "end": services.prom.query(q_end, time=win.end_iso),
+                "end": services.prom.query(build_promql("circuit_breaker"), time=win.end_iso),
             }
         )
         breakers = _compress_cb_history(
@@ -735,7 +671,6 @@ async def fetch_circuit_breaker_states(
     )
 
 
-@_retry_on_input_error
 async def get_circuit_breaker_states(
     ctx: RunContext[AppServices],
     start: str,
@@ -747,7 +682,10 @@ async def get_circuit_breaker_states(
         start: Inclusive UTC ISO-8601 start timestamp.
         end: UTC ISO-8601 end timestamp (max 24h after start).
     """
-    return await fetch_circuit_breaker_states(ctx.deps, start, end)
+    try:
+        return await fetch_circuit_breaker_states(ctx.deps, start, end)
+    except ToolInputError as exc:
+        raise ModelRetry(str(exc)) from exc
 
 
 async def fetch_logs(
@@ -758,7 +696,6 @@ async def fetch_logs(
     level: str | None = None,
     limit: int = 50,
 ) -> LogSearchResult:
-    """Search gateway logs in Loki over [start, end], hard-capped at 100 lines."""
     win = _parse_utc_window(start, end)
     try:
         clean_route = validate_route(route)
@@ -822,7 +759,6 @@ async def fetch_logs(
     )
 
 
-@_retry_on_input_error
 async def search_logs(
     ctx: RunContext[AppServices],
     start: str,
@@ -840,21 +776,23 @@ async def search_logs(
         level: Optional log level filter (TRACE, DEBUG, INFO, WARN, ERROR, FATAL).
         limit: Max log lines to return (default 50, clamped to 1..100).
     """
-    return await fetch_logs(
-        ctx.deps,
-        start,
-        end,
-        route=route,
-        level=level,
-        limit=limit,
-    )
+    try:
+        return await fetch_logs(
+            ctx.deps,
+            start,
+            end,
+            route=route,
+            level=level,
+            limit=limit,
+        )
+    except ToolInputError as exc:
+        raise ModelRetry(str(exc)) from exc
 
 
 async def fetch_runbooks(
     services: AppServices,
     query: str,
 ) -> RunbookSearchToolResult:
-    """Search troubleshooting runbooks using semantic similarity in pgvector."""
     cleaned = query.strip()
     if not cleaned:
         raise ToolInputError("query must not be empty.")
@@ -876,7 +814,6 @@ async def fetch_runbooks(
     )
 
 
-@_retry_on_input_error
 async def search_runbooks(
     ctx: RunContext[AppServices],
     query: str,
@@ -886,7 +823,10 @@ async def search_runbooks(
     Args:
         query: Natural-language description of the symptom, error, or route issue.
     """
-    return await fetch_runbooks(ctx.deps, query)
+    try:
+        return await fetch_runbooks(ctx.deps, query)
+    except ToolInputError as exc:
+        raise ModelRetry(str(exc)) from exc
 
 
 COPILOT_TOOLS = (

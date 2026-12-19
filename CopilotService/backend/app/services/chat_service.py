@@ -1,12 +1,7 @@
-"""Chat orchestrator service powered by pydantic-ai and read-only ops tools."""
-
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
-from functools import lru_cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic_ai import Agent
@@ -20,7 +15,6 @@ from pydantic_ai.messages import (
     PartStartEvent,
     TextPart,
     TextPartDelta,
-    ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
 )
@@ -28,11 +22,7 @@ from pydantic_ai.messages import (
 from app.core.config import settings
 from app.core.state import AppServices
 from app.services.chat_store import ChatMessageRecord, ChatStorageError, ChatStore
-from app.services.llm import (
-    LLMConfigurationError,
-    build_google_model,
-    prepare_budgeted_run,
-)
+from app.services.llm import build_google_model, prepare_budgeted_run
 from app.services.tools import ToolResult
 
 logger = logging.getLogger(__name__)
@@ -49,26 +39,19 @@ _SYNTHESIS_PROMPT = (
     "'insufficient evidence' for any missing data."
 )
 
-ChatConfigurationError = LLMConfigurationError
-
-
-@lru_cache(maxsize=4)
-def _resolve_timezone(tz_name: str) -> ZoneInfo | None:
-    if not tz_name:
-        return None
-    try:
-        return ZoneInfo(tz_name)
-    except (ZoneInfoNotFoundError, ValueError):
-        logger.warning(
-            "Invalid APP_TIMEZONE '%s'; falling back to server local timezone.", tz_name
-        )
-        return None
-
 
 def _current_timestamps() -> tuple[str, str]:
-    """Return current UTC ISO-8601 timestamp and local timestamp string."""
     now_utc = datetime.now(UTC)
-    tz = _resolve_timezone(settings.app_timezone.strip())
+    tz = None
+    tz_name = settings.app_timezone.strip()
+    if tz_name:
+        try:
+            tz = ZoneInfo(tz_name)
+        except (ZoneInfoNotFoundError, ValueError):
+            logger.warning(
+                "Invalid APP_TIMEZONE '%s'; falling back to server local timezone.",
+                tz_name,
+            )
     now_local = now_utc.astimezone(tz) if tz is not None else now_utc.astimezone()
     local_label = now_local.tzname() or "local"
     return (
@@ -78,7 +61,6 @@ def _current_timestamps() -> tuple[str, str]:
 
 
 def build_chat_instructions() -> str:
-    """Build per-turn instructions with the base system prompt and current timestamps."""
     utc_iso, local_str = _current_timestamps()
     return (
         f"{BASE_SYSTEM_PROMPT}\n\n"
@@ -91,7 +73,6 @@ def build_chat_instructions() -> str:
 
 
 def _to_model_messages(records: list[ChatMessageRecord]) -> list[ModelMessage]:
-    """Convert stored chat rows into pydantic-ai message history starting with a user turn."""
     start_idx = 0
     while start_idx < len(records) and records[start_idx].role != "user":
         start_idx += 1
@@ -105,41 +86,20 @@ def _to_model_messages(records: list[ChatMessageRecord]) -> list[ModelMessage]:
     return messages
 
 
-def _format_tool_call(part: ToolCallPart) -> dict[str, object]:
-    """Build the SSE payload for a tool_call event."""
-    return {
-        "tool": part.tool_name,
-        "args": part.args_as_dict(),
-    }
-
-
 def _summarize_tool_result(part: ToolReturnPart) -> dict[str, object]:
-    """Build a compact SSE payload for a tool_result event."""
     if part.outcome != "success":
-        return {
-            "tool": part.tool_name,
-            "has_data": False,
-            "error": str(part.content),
-        }
-
+        return {"tool": part.tool_name, "has_data": False, "error": str(part.content)}
     content = part.content
     if isinstance(content, ToolResult):
-        has_data = content.has_data
-        error = content.error
-    else:
-        has_data = content is not None
-        error = None
-
-    return {
-        "tool": part.tool_name,
-        "has_data": has_data,
-        "error": error,
-    }
+        return {
+            "tool": part.tool_name,
+            "has_data": content.has_data,
+            "error": content.error,
+        }
+    return {"tool": part.tool_name, "has_data": content is not None, "error": None}
 
 
 class ChatService:
-    """Orchestrates tool-augmented, SSE-streamed ops chat turns."""
-
     def __init__(
         self,
         store: ChatStore | None = None,
@@ -148,23 +108,16 @@ class ChatService:
         self._store = store or ChatStore()
         self._agent = agent
 
-    def ensure_configured(self) -> None:
-        """Raise ChatConfigurationError if no LLM API key or injected agent is available."""
-        if self._agent is None and not settings.resolved_llm_api_key:
-            raise ChatConfigurationError("Missing LLM API key. Set LLM_API_KEY.")
-
     def _get_agent(self) -> Agent[AppServices, str]:
         if self._agent is None:
             self._agent = Agent[AppServices, str](build_google_model(), deps_type=AppServices)
         return self._agent
 
     async def get_history(self, session_id: str, limit: int = 50) -> list[ChatMessageRecord]:
-        """Return persisted messages for ``session_id`` in chronological order."""
         return await self._store.get_recent_messages(session_id, limit=limit)
 
     async def prepare_turn(self, session_id: str) -> list[ChatMessageRecord]:
-        """Validate configuration and load recent session history before starting SSE."""
-        self.ensure_configured()
+        self._get_agent()
         return await self._store.get_recent_messages(
             session_id, limit=settings.chat_history_limit
         )
@@ -178,7 +131,6 @@ class ChatService:
         services: AppServices,
         is_disconnected: Callable[[], Awaitable[bool]] | None = None,
     ) -> AsyncIterator[tuple[str, dict[str, object]]]:
-        """Run one chat turn and yield ``(event_name, data)`` SSE pairs."""
         agent = self._get_agent()
         history = _to_model_messages(recent_records)
         run_cfg = prepare_budgeted_run(
@@ -186,9 +138,6 @@ class ChatService:
             synthesis_prompt=_SYNTHESIS_PROMPT,
             max_calls=settings.chat_max_tool_calls,
         )
-
-        async def _disconnected() -> bool:
-            return is_disconnected is not None and await is_disconnected()
 
         chunks: list[str] = []
         saw_tool_since_text = False
@@ -207,7 +156,7 @@ class ChatService:
                 ) as events,
             ):
                 async for event in events:
-                    if await _disconnected():
+                    if is_disconnected and await is_disconnected():
                         return
 
                     delta = ""
@@ -231,7 +180,13 @@ class ChatService:
                         yield ("token", {"text": delta})
                     elif isinstance(event, FunctionToolCallEvent):
                         saw_tool_since_text = True
-                        yield ("tool_call", _format_tool_call(event.part))
+                        yield (
+                            "tool_call",
+                            {
+                                "tool": event.part.tool_name,
+                                "args": event.part.args_as_dict(),
+                            },
+                        )
                     elif isinstance(event, FunctionToolResultEvent):
                         saw_tool_since_text = True
                         yield ("tool_result", _summarize_tool_result(event.part))
@@ -246,7 +201,7 @@ class ChatService:
             yield ("error", {"message": "Chat request failed."})
             return
 
-        if await _disconnected():
+        if is_disconnected and await is_disconnected():
             return
 
         full_response = "".join(chunks).strip()
