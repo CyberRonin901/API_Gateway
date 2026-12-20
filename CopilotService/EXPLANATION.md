@@ -397,3 +397,64 @@ Each phase solves a specific operational problem:
 - **`LogsTab` (`LiveLogsTab` & `QueryLogsTab`)** — Live SSE tail (500-line cap, pause with buffering, jump-to-latest) and historical Loki query (relative presets or local datetime range up to 7 days, `AbortController`), sharing `LogFilterControls` and expandable `LogEntryRow`.
 - **`RunbooksTab`** — Groups indexed `doc_chunks` by Markdown file with instant client-side search and a **Re-ingest Runbooks** button.
 - **`ChatDrawer`** — Slide-over dialog (`inert` background lock, Escape-to-close) persisting `session_id` in `localStorage`, loading history on mount, showing live tool-call pills while streaming Markdown tokens, and supporting **Stop** and **New Chat**.
+
+---
+
+## 4. Fault Injection Evaluation & AI RCA Limitations
+
+An evaluation benchmark for `CopilotService` (for example, *"correct cause in 27/30 injected faults, 0 false alarms in 10 healthy runs, median 9s detection to diagnosis"*) tests three distinct properties: root-cause attribution accuracy across fault types, false-positive suppression under normal/noisy traffic, and end-to-end RCA latency.
+
+### 4.1 Injected Fault Taxonomy (30-Fault Suite & 10 Healthy Baselines)
+
+A 30-fault suite spans 6 fault families (~4–6 variants each across routes, severities, and endpoints), combining `ServiceA`'s built-in fault endpoints (`ServiceA/.../DemoController.java`) with container and dependency chaos:
+
+| Category | Example Injected Faults (~30 total) | Trigger Mechanism in This Stack |
+| --- | --- | --- |
+| **1. Downstream 5xx Errors (5–6)** | Unhandled `500`, `502`, `503`, `504` bursts; partial/flaky 5xx (`10%`, `30%`, `60%`); single-endpoint 5xx mixed with healthy traffic on the same route | `ServiceA` `/500Error`, `/fail?status=500\|502\|503\|504`, `/fail/flaky?rate=0.3` |
+| **2. Downstream Latency (5–6)** | Moderate steady latency (`1200–1800ms`, under the `2s` timeout); severe latency (`2500–5000ms`, triggers `TimeLimiter`); bimodal/tail latency (`P50` normal, `P99 > 1000ms`); `ServiceB` latency on `/data` | `ServiceA` `/slow?ms=1500`, `/slow?ms=2500`, `/slow/random?minMs=200&maxMs=3000`, or `tc netem delay` on `service-b` |
+| **3. Circuit Breaker Cascades (4)** | Breaker tripped by high 5xx rate (`> 80%`); breaker tripped by `> 2s` timeouts; `FORCED_OPEN` override; breaker tripping under `POST`/`PUT` traffic (hitting `405` fallback) | Sustained `/fail` or `/slow?ms=3000` (100+ calls), or forcing breaker state |
+| **4. Infrastructure & Dependency Outages (6)** | `api-gateway-redis` stopped/paused or auth mismatch; `api-gateway-postgres` stopped/paused (breaks `auth-service`); `discovery-service` (Eureka) down or `service-a` deregistered; `service-a` container killed/OOM | `docker compose stop/pause` on `api-gateway-redis`, `api-gateway-postgres`, `service-a`, `auth-service`, `discovery-service` |
+| **5. Resource Contention & Gateway Self-Faults (4)** | CPU throttling on `api-gateway` or `auth-service` (BCrypt saturation); memory/GC pauses; `service-a` thread-pool exhaustion; gateway network jitter | `docker update --cpus` / `stress-ng` / `tc netem` on `api-gateway`, `auth-service`, `service-a` |
+| **6. Compound / Multi-Factor Faults (5)** | Fast `502`/`503` + retry backoff breaching both `error_rate` and `p99_latency`; `429` rate-limit storm alongside moderate latency; simultaneous faults on `SERVICE-A` and `Auth-Public-Service`; short transient spike recovering mid-RCA | Combine `/fail?status=502` (triggers `FilterChainConfig.java` 3x retries) with high-RPS single-user bursts |
+
+The **10 healthy baseline runs** (targeting `0` false alarms) cover steady normal traffic, idle/low traffic (`< 20` req/min), brief single-scrape blips shorter than the 3-check hysteresis (`45s`), expected `401`/`403` auth errors, legitimate `429` rate-limit bursts, and normal BCrypt login load staying below `P99 = 1000ms`.
+
+### 4.2 Faults That Cause Incorrect AI Root Cause Detection (and Why)
+
+RCA misdiagnoses (the failing cases in a 27/30 score) rarely occur on isolated single-symptom faults. They happen when distinct root causes collapse into identical gateway telemetry or when the evidence pipeline omits the differentiating signal:
+
+1. **`api-gateway-redis` failure misdiagnosed as a `service-a` 500 error**
+   - When `RequestRateLimiter` fails on Redis, `GlobalLoggingFilter.handleGatewayError()` logs `event="gateway_exception"` with the Redis exception **without a `route` field**, while `logRequestSummary()` logs a separate `event="gateway_5xx_error"` line *with* `route="SERVICE-A"` and `status=500` (no exception message).
+   - `RCAScheduler._prefetch_evidence()` (`app/services/rca_service.py`) queries Loki filtered by `route=clean_route` and `level="ERROR"`, silently excluding the `gateway_exception` line.
+   - Additionally, `parse_loki_streams()` (`app/services/logs_service.py`) and `ToolLogEntry` (`app/services/tools.py`) drop `targetUri`, `clientIp`, and `serviceError`, even though `docs/rag/5xx-spike.md` instructs the model to check `targetUri` to separate gateway filter errors (`none`) from downstream `500`s. Unless the agent calls `search_logs(route=None, level="ERROR")`, it blames `service-a`.
+
+2. **Multi-hop downstream ambiguity (`ServiceB` vs. `ServiceA`, `api-gateway-postgres` vs. `AuthService`)**
+   - Grafana Alloy (`config.alloy`) scrapes metrics only from `api-gateway` and ships Docker stdout logs only from `/api-gateway`; downstream services emit neither Prometheus metrics nor Loki logs to `CopilotService`.
+   - When `service-b` slows down `/data` or `api-gateway-postgres` stalls `auth-service`, gateway telemetry only identifies the first-hop route (`SERVICE-A` or `Auth-Public-Service`). LLMs tend to exhibit specificity bias and over-attribute the fault to the first-hop service instead of reporting `"insufficient evidence"` for deeper hops.
+   - *(Related blind spot: stopping `service-b` completely triggers `ServiceBFallback`, which returns HTTP `200`, making the outage invisible at the gateway.)*
+
+3. **Slow downstream (`> 2000ms`) tripping `CIRCUIT-BREAKER` — symptom confused with cause**
+   - Calls exceeding `TimeLimiterConfig.timeoutDuration = 2s` (`CircuitBreakerConfig.java`) are aborted and routed to `FallbackController` (`503`). Once `80%` fail, `CIRCUIT-BREAKER` opens and rejects calls fast (`5–20ms`) with `503`.
+   - After `3 × 15s` detection hysteresis plus `18s` attach wait, `_prefetch_evidence()` fetches the `20` most recent (`direction="backward"`) `ERROR` logs — which are now exclusively fast `503` fallback entries. The onset `>= 2000ms` timeout logs are pushed out of the top-20 slice, causing the AI to diagnose *"circuit breaker open"* (symptom) or *"Service A down / missing in Eureka"* instead of downstream latency exceeding the `2s` timeout.
+
+4. **Fast `502`/`503` errors amplified by retries misdiagnosed as downstream slowness**
+   - `FilterChainConfig.java` retries `GET`/`PUT` up to `3` times on `502`/`503`/`504` (`100ms`–`1s` exponential backoff). Fast `5ms` upstream `502`/`503` responses accumulate `~700–1400ms` of gateway retry wait, breaching both `error_rate` and `p99_latency`.
+   - Because Spring Cloud Gateway's built-in `Retry` filter does not emit Resilience4j retry counters to Prometheus, the AI can misattribute the `p99_latency` breach to downstream CPU/thread saturation rather than retry backoff amplification.
+
+5. **Moderate latency (`1000ms < latency < 2000ms`) returning `200` — zero pre-fetched logs**
+   - A fault such as `/slow?ms=1500` breaches `p99_latency > 1000ms` without hitting the `2s` `TimeLimiter`, so requests return HTTP `200` and are logged at `level="INFO"`.
+   - `_prefetch_evidence()` only fetches `level="ERROR"` logs (`0` rows returned), and Prometheus queries (`app/services/metrics_service.py`) aggregate by `routeId` rather than `path`. Unless the agent proactively calls `search_logs(level="INFO")`, it lacks endpoint-level evidence and may guess the wrong endpoint or blame `ServiceB`.
+
+6. **`503` cause collapse (`service-a` crash vs. Eureka missing vs. upstream `503` vs. `FORCED_OPEN`)**
+   - `metrics_service.py` aggregates all `5xx` statuses (`httpStatusCode=~"5.."`) rather than separating `500`/`502`/`503`/`504`, and `CopilotService` has no tool to query Eureka (`/eureka/apps`) or container status (`docker ps`).
+   - Once `CIRCUIT-BREAKER` opens, a killed `service-a` container, an Eureka registration gap, an explicit `/fail?status=503` response, and a forced-open breaker all produce nearly indistinguishable `503` signatures at the gateway.
+
+7. **Missing metrics, `WARN`-only signals, and RAG retrieval bias**
+   - **Unemitted 429 counter:** `APIGatewayService` does not increment `gateway_ratelimit_rejected_total` (documented in `docs/rag/rate-limit-429.md`), and `429` responses log at `WARN`, leaving concurrent rate-limiting invisible in both `get_gateway_overview` and `ERROR` log prefetch.
+   - **Non-`GET` breaker fallback (`405`):** `FallbackController.java` only maps `@GetMapping("/message")`, so `POST`/`PUT` fallbacks return HTTP `405` (`WARN`), which an AI can misclassify as a client or routing error.
+   - **Runbook anchoring bias:** The sample template `docs/rag/downstream-latency-5xx.md` remains alongside the real runbooks in `backend/docs/rag/`. With `rag_default_top_k = 3`, retrieving generic chunks can bias the LLM toward a documented runbook cause (e.g., `ServiceA -> ServiceB`) even when the injected fault is an unindexed infrastructure issue.
+
+### 4.3 Benchmark Calibration Notes
+
+- **Detection-to-diagnosis latency (`9s` target vs. current config):** `app/core/config.py` defaults to `rca_attach_delay_seconds = 18.0`, meaning wall-clock time from `incident.opened` to `incident.rca_ready` is currently `>= 18s` plus prefetch and LLM time (`~21–27s`). Reaching a `~9s` median requires measuring specifically from `rca_status='running'` to `done`.
+- **False-alarm resistance (`0` in 10 healthy runs):** `IncidentDetector` (`app/services/detector.py`) is structurally well-suited for zero false positives thanks to the `>= 20` requests/min traffic gate, tri-state `unknown` evaluation, `3`-check breach hysteresis, and exclusion of `4xx`/`429` from 5xx rules.
